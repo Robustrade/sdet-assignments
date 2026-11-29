@@ -6,11 +6,18 @@ import {
 } from 'crypto';
 
 import express from 'express';
+
 import { getPlanConfig } from './services/planConfig';
+import { PaymentService } from './services/paymentService';
+import { MockPaymentProvider } from './providers/paymentProvider';
+
 import { SubscriptionRepository } from './repositories/subscriptionRepository';
-import { SubscriptionStateMachine } from './services/subscriptionStateMachine';
+import { InvoiceRepository } from './repositories/invoiceRepository';
+import { PaymentRepository } from './repositories/paymentRepository';
 import { WebhookEventRepository } from './repositories/webhookEventRepository';
 import { AuditLogRepository } from './repositories/auditLogRepository';
+
+import { SubscriptionStateMachine } from './services/subscriptionStateMachine';
 
 const app = express();
 
@@ -22,10 +29,15 @@ const webhookSecret =
 const MAX_PAYMENT_ATTEMPTS = 3;
 
 const subscriptionRepository = new SubscriptionRepository();
+const invoiceRepository = new InvoiceRepository();
+const paymentRepository = new PaymentRepository();
 const webhookEventRepository = new WebhookEventRepository();
 const auditLogRepository = new AuditLogRepository();
 
-// Save audit log
+const paymentProvider = new MockPaymentProvider();
+const paymentService = new PaymentService(paymentProvider);
+
+// Audit log helper
 function createAuditLog(
   entityType: string,
   entityId: string,
@@ -132,6 +144,108 @@ app.post('/subscriptions/:id/cancel', (req, res) => {
   return res.status(200).json(subscription);
 });
 
+// Process payment for subscription
+app.post('/subscriptions/:id/payments', async (req, res) => {
+  const subscription = subscriptionRepository.findById(
+    req.params.id
+  );
+
+  if (!subscription) {
+    return res.status(404).json({
+      error: 'Subscription not found',
+    });
+  }
+
+  if (subscription.status === 'canceled') {
+    return res.status(400).json({
+      error: 'Cannot process payment for canceled subscription',
+    });
+  }
+
+  const invoice = {
+    id: randomUUID(),
+    subscriptionId: subscription.id,
+    customerId: subscription.customerId,
+    amountCents: subscription.priceCents,
+    status: 'pending' as 'pending' | 'paid' | 'failed' | 'refunded',
+    createdAt: new Date(),
+  };
+
+  invoiceRepository.save(invoice);
+
+  const result = await paymentService.makePayment(
+    subscription.priceCents
+  );
+
+  const payment = {
+    id: randomUUID(),
+    invoiceId: invoice.id,
+    subscriptionId: subscription.id,
+    amountCents: subscription.priceCents,
+    status: result.status,
+    transactionId:
+      result.status === 'success'
+        ? result.transactionId
+        : undefined,
+    createdAt: new Date(),
+  };
+
+  paymentRepository.save(payment);
+
+  if (result.status === 'success') {
+    invoice.status = 'paid';
+
+    if (
+      subscription.status === 'trialing' ||
+      subscription.status === 'past_due'
+    ) {
+      subscription.status = SubscriptionStateMachine.transition(
+        subscription.status as any,
+        'active'
+      );
+    }
+
+    subscription.retryCount = 0;
+  } else {
+    invoice.status = 'failed';
+
+    subscription.retryCount += 1;
+
+    if (
+      subscription.retryCount >= MAX_PAYMENT_ATTEMPTS
+    ) {
+      subscription.status = SubscriptionStateMachine.transition(
+        subscription.status as any,
+        'canceled'
+      );
+    } else if (
+      subscription.status === 'trialing' ||
+      subscription.status === 'active'
+    ) {
+      subscription.status = SubscriptionStateMachine.transition(
+        subscription.status as any,
+        'past_due'
+      );
+    }
+  }
+
+  invoiceRepository.save(invoice);
+  subscriptionRepository.save(subscription);
+
+  createAuditLog(
+    'payment',
+    payment.id,
+    'payment_processed',
+    `Payment result: ${result.status}`
+  );
+
+  return res.status(200).json({
+    invoice,
+    payment,
+    subscription,
+  });
+});
+
 // Payment webhook
 app.post('/webhooks/payment-provider', (req, res) => {
   const signature = req.headers['x-webhook-signature'];
@@ -179,7 +293,6 @@ app.post('/webhooks/payment-provider', (req, res) => {
     });
   }
 
-  // Check duplicate webhook event
   if (webhookEventRepository.exists(event_id)) {
     return res.status(200).json({
       message: 'Webhook already processed',
@@ -197,7 +310,6 @@ app.post('/webhooks/payment-provider', (req, res) => {
     });
   }
 
-  // Canceled subscriptions cannot change state again.
   if (subscription.status === 'canceled') {
     webhookEventRepository.save({
       id: event_id,
@@ -240,7 +352,9 @@ app.post('/webhooks/payment-provider', (req, res) => {
     ) {
       subscription.retryCount += 1;
 
-      if (subscription.retryCount >= MAX_PAYMENT_ATTEMPTS) {
+      if (
+        subscription.retryCount >= MAX_PAYMENT_ATTEMPTS
+      ) {
         subscription.status = SubscriptionStateMachine.transition(
           subscription.status as any,
           'canceled'
@@ -253,7 +367,30 @@ app.post('/webhooks/payment-provider', (req, res) => {
       }
     }
   } else if (event_type === 'payment.refunded') {
-    // Refund behavior will be implemented later.
+    const invoices = invoiceRepository.findBySubscriptionId(
+      subscription.id
+    );
+
+    for (const invoice of invoices) {
+      invoice.status = 'refunded';
+      invoiceRepository.save(invoice);
+
+      const payments = paymentRepository.findByInvoiceId(
+        invoice.id
+      );
+
+      for (const payment of payments) {
+        payment.status = 'refunded';
+        paymentRepository.save(payment);
+      }
+    }
+
+    createAuditLog(
+      'subscription',
+      subscription.id,
+      'payment_refunded',
+      `Refund webhook ${event_id} processed`
+    );
   } else {
     return res.status(400).json({
       error: 'Unsupported event type',
@@ -273,7 +410,7 @@ app.post('/webhooks/payment-provider', (req, res) => {
     'subscription',
     subscription.id,
     event_type,
-    `Webhook event ${event_id} processed. Current status: ${subscription.status}`
+    `Webhook ${event_id} processed. Status: ${subscription.status}`
   );
 
   return res.status(200).json({

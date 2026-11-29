@@ -4,7 +4,7 @@ export interface PaymentRecord {
   invoiceId: string;
   subscriptionId: string;
   amountCents: number;
-  status: 'success' | 'declined' | 'timeout';
+  status: 'success' | 'declined' | 'timeout' | 'refunded';
   transactionId?: string;
   createdAt: Date;
 }

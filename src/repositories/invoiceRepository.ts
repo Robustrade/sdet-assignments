@@ -4,7 +4,7 @@ export interface InvoiceRecord {
   subscriptionId: string;
   customerId: string;
   amountCents: number;
-  status: 'pending' | 'paid' | 'failed';
+  status: 'pending' | 'paid' | 'failed' | 'refunded';
   createdAt: Date;
 }
 
