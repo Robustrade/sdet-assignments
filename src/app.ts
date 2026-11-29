@@ -37,6 +37,9 @@ const auditLogRepository = new AuditLogRepository();
 const paymentProvider = new MockPaymentProvider();
 const paymentService = new PaymentService(paymentProvider);
 
+// Track successful payment attempts to ignore late failure events.
+const successfulPaymentAttemptIds = new Set<string>();
+
 function createAuditLog(
   entityType: string,
   entityId: string,
@@ -276,6 +279,7 @@ app.post('/webhooks/payment-provider', (req, res) => {
     event_id,
     event_type,
     subscription_id,
+    payment_attempt_id,
   } = req.body;
 
   if (!event_id || !event_type || !subscription_id) {
@@ -336,7 +340,39 @@ app.post('/webhooks/payment-provider', (req, res) => {
 
     subscription.retryCount = 0;
 
+    if (payment_attempt_id) {
+      successfulPaymentAttemptIds.add(payment_attempt_id);
+    }
+
   } else if (event_type === 'payment.failed') {
+
+    // Ignore a late failure for an already successful payment attempt.
+    if (
+      payment_attempt_id &&
+      successfulPaymentAttemptIds.has(payment_attempt_id)
+    ) {
+      webhookEventRepository.save({
+        id: event_id,
+        eventType: event_type,
+        subscriptionId: subscription_id,
+        processedAt: new Date(),
+      });
+
+      createAuditLog(
+        'subscription',
+        subscription.id,
+        'webhook_ignored',
+        `Late failure ignored for successful payment attempt ${payment_attempt_id}`
+      );
+
+      return res.status(200).json({
+        message: 'Late failure ignored; payment attempt already succeeded',
+        event_id,
+        status: subscription.status,
+        retryCount: subscription.retryCount,
+      });
+    }
+
     if (
       subscription.status === 'trialing' ||
       subscription.status === 'active' ||
