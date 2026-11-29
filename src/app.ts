@@ -37,7 +37,6 @@ const auditLogRepository = new AuditLogRepository();
 const paymentProvider = new MockPaymentProvider();
 const paymentService = new PaymentService(paymentProvider);
 
-// Audit log helper
 function createAuditLog(
   entityType: string,
   entityId: string,
@@ -54,7 +53,6 @@ function createAuditLog(
   });
 }
 
-// Create subscription
 app.post('/subscriptions', (req, res) => {
   const { customerId, plan } = req.body;
 
@@ -94,7 +92,6 @@ app.post('/subscriptions', (req, res) => {
   return res.status(201).json(subscription);
 });
 
-// Get subscription
 app.get('/subscriptions/:id', (req, res) => {
   const subscription = subscriptionRepository.findById(
     req.params.id
@@ -109,7 +106,6 @@ app.get('/subscriptions/:id', (req, res) => {
   return res.status(200).json(subscription);
 });
 
-// Cancel subscription
 app.post('/subscriptions/:id/cancel', (req, res) => {
   const subscription = subscriptionRepository.findById(
     req.params.id
@@ -144,7 +140,6 @@ app.post('/subscriptions/:id/cancel', (req, res) => {
   return res.status(200).json(subscription);
 });
 
-// Process payment for subscription
 app.post('/subscriptions/:id/payments', async (req, res) => {
   const subscription = subscriptionRepository.findById(
     req.params.id
@@ -208,12 +203,9 @@ app.post('/subscriptions/:id/payments', async (req, res) => {
     subscription.retryCount = 0;
   } else {
     invoice.status = 'failed';
-
     subscription.retryCount += 1;
 
-    if (
-      subscription.retryCount >= MAX_PAYMENT_ATTEMPTS
-    ) {
+    if (subscription.retryCount >= MAX_PAYMENT_ATTEMPTS) {
       subscription.status = SubscriptionStateMachine.transition(
         subscription.status as any,
         'canceled'
@@ -246,7 +238,6 @@ app.post('/subscriptions/:id/payments', async (req, res) => {
   });
 });
 
-// Payment webhook
 app.post('/webhooks/payment-provider', (req, res) => {
   const signature = req.headers['x-webhook-signature'];
 
@@ -341,9 +332,10 @@ app.post('/webhooks/payment-provider', (req, res) => {
         subscription.status as any,
         'active'
       );
-
-      subscription.retryCount = 0;
     }
+
+    subscription.retryCount = 0;
+
   } else if (event_type === 'payment.failed') {
     if (
       subscription.status === 'trialing' ||
@@ -352,20 +344,22 @@ app.post('/webhooks/payment-provider', (req, res) => {
     ) {
       subscription.retryCount += 1;
 
-      if (
-        subscription.retryCount >= MAX_PAYMENT_ATTEMPTS
-      ) {
+      if (subscription.retryCount >= MAX_PAYMENT_ATTEMPTS) {
         subscription.status = SubscriptionStateMachine.transition(
           subscription.status as any,
           'canceled'
         );
-      } else {
+      } else if (
+        subscription.status === 'trialing' ||
+        subscription.status === 'active'
+      ) {
         subscription.status = SubscriptionStateMachine.transition(
           subscription.status as any,
           'past_due'
         );
       }
     }
+
   } else if (event_type === 'payment.refunded') {
     const invoices = invoiceRepository.findBySubscriptionId(
       subscription.id
@@ -391,6 +385,7 @@ app.post('/webhooks/payment-provider', (req, res) => {
       'payment_refunded',
       `Refund webhook ${event_id} processed`
     );
+
   } else {
     return res.status(400).json({
       error: 'Unsupported event type',
