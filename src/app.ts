@@ -9,6 +9,8 @@ import express from 'express';
 import { getPlanConfig } from './services/planConfig';
 import { SubscriptionRepository } from './repositories/subscriptionRepository';
 import { SubscriptionStateMachine } from './services/subscriptionStateMachine';
+import { WebhookEventRepository } from './repositories/webhookEventRepository';
+import { AuditLogRepository } from './repositories/auditLogRepository';
 
 const app = express();
 
@@ -20,7 +22,25 @@ const webhookSecret =
 const MAX_PAYMENT_ATTEMPTS = 3;
 
 const subscriptionRepository = new SubscriptionRepository();
-const processedWebhookEvents = new Set<string>();
+const webhookEventRepository = new WebhookEventRepository();
+const auditLogRepository = new AuditLogRepository();
+
+// Save audit log
+function createAuditLog(
+  entityType: string,
+  entityId: string,
+  action: string,
+  details: string
+): void {
+  auditLogRepository.save({
+    id: randomUUID(),
+    entityType,
+    entityId,
+    action,
+    details,
+    createdAt: new Date(),
+  });
+}
 
 // Create subscription
 app.post('/subscriptions', (req, res) => {
@@ -51,6 +71,13 @@ app.post('/subscriptions', (req, res) => {
   };
 
   subscriptionRepository.save(subscription);
+
+  createAuditLog(
+    'subscription',
+    subscription.id,
+    'created',
+    `Subscription created for customer ${customerId}`
+  );
 
   return res.status(201).json(subscription);
 });
@@ -94,6 +121,13 @@ app.post('/subscriptions/:id/cancel', (req, res) => {
   );
 
   subscriptionRepository.save(subscription);
+
+  createAuditLog(
+    'subscription',
+    subscription.id,
+    'canceled',
+    'Subscription canceled'
+  );
 
   return res.status(200).json(subscription);
 });
@@ -145,7 +179,8 @@ app.post('/webhooks/payment-provider', (req, res) => {
     });
   }
 
-  if (processedWebhookEvents.has(event_id)) {
+  // Check duplicate webhook event
+  if (webhookEventRepository.exists(event_id)) {
     return res.status(200).json({
       message: 'Webhook already processed',
       event_id,
@@ -162,8 +197,21 @@ app.post('/webhooks/payment-provider', (req, res) => {
     });
   }
 
+  // Canceled subscriptions cannot change state again.
   if (subscription.status === 'canceled') {
-    processedWebhookEvents.add(event_id);
+    webhookEventRepository.save({
+      id: event_id,
+      eventType: event_type,
+      subscriptionId: subscription_id,
+      processedAt: new Date(),
+    });
+
+    createAuditLog(
+      'subscription',
+      subscription.id,
+      'webhook_ignored',
+      `Webhook ${event_type} ignored because subscription is canceled`
+    );
 
     return res.status(200).json({
       message: 'Subscription is already canceled',
@@ -213,7 +261,20 @@ app.post('/webhooks/payment-provider', (req, res) => {
   }
 
   subscriptionRepository.save(subscription);
-  processedWebhookEvents.add(event_id);
+
+  webhookEventRepository.save({
+    id: event_id,
+    eventType: event_type,
+    subscriptionId: subscription_id,
+    processedAt: new Date(),
+  });
+
+  createAuditLog(
+    'subscription',
+    subscription.id,
+    event_type,
+    `Webhook event ${event_id} processed. Current status: ${subscription.status}`
+  );
 
   return res.status(200).json({
     message: 'Webhook processed',
