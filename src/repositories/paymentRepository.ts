@@ -6,6 +6,7 @@ export interface PaymentRecord {
   amountCents: number;
   status: 'success' | 'declined' | 'timeout' | 'refunded';
   transactionId?: string;
+  idempotencyKey?: string;
   createdAt: Date;
 }
 
@@ -24,6 +25,14 @@ export class PaymentRepository {
   findByInvoiceId(invoiceId: string): PaymentRecord[] {
     return Array.from(this.payments.values()).filter(
       payment => payment.invoiceId === invoiceId
+    );
+  }
+
+  findByIdempotencyKey(
+    idempotencyKey: string
+  ): PaymentRecord | undefined {
+    return Array.from(this.payments.values()).find(
+      payment => payment.idempotencyKey === idempotencyKey
     );
   }
 

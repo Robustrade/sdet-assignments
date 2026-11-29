@@ -5,6 +5,7 @@ export interface InvoiceRecord {
   customerId: string;
   amountCents: number;
   status: 'pending' | 'paid' | 'failed' | 'refunded';
+  idempotencyKey?: string;
   createdAt: Date;
 }
 
@@ -18,6 +19,14 @@ export class InvoiceRepository {
 
   findById(id: string): InvoiceRecord | undefined {
     return this.invoices.get(id);
+  }
+
+  findByIdempotencyKey(
+    idempotencyKey: string
+  ): InvoiceRecord | undefined {
+    return Array.from(this.invoices.values()).find(
+      invoice => invoice.idempotencyKey === idempotencyKey
+    );
   }
 
   findBySubscriptionId(subscriptionId: string): InvoiceRecord[] {
