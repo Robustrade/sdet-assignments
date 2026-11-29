@@ -1,10 +1,13 @@
+
 {
   "name": "sdet-assignments",
   "version": "1.0.0",
   "description": "This repository contains the take-home infrastructure assignment for SDET engineering candidates at Kulu.",
   "main": "index.js",
   "scripts": {
-    "test": "jest"
+    "test": "jest",
+    "build": "tsc",
+    "typecheck": "tsc --noEmit"
   },
   "repository": {
     "type": "git",
