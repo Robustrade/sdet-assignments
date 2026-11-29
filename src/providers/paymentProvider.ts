@@ -4,12 +4,21 @@ export type PaymentResult =
   | { status: 'declined'; message: string }
   | { status: 'timeout'; message: string };
 
+export interface PaymentRequest {
+  amount: number;
+  customerId: string;
+  paymentMethodId: string;
+  idempotencyKey: string;
+}
+
 export interface PaymentProvider {
-  processPayment(amount: number): Promise<PaymentResult>;
+  processPayment(request: PaymentRequest): Promise<PaymentResult>;
 }
 
 export class MockPaymentProvider implements PaymentProvider {
   private nextResult: 'success' | 'declined' | 'timeout' = 'success';
+  private calls: PaymentRequest[] = [];
+  private transactionCounter = 0;
 
   setNextResult(
     result: 'success' | 'declined' | 'timeout'
@@ -17,11 +26,37 @@ export class MockPaymentProvider implements PaymentProvider {
     this.nextResult = result;
   }
 
-  async processPayment(amount: number): Promise<PaymentResult> {
-    if (amount <= 0) {
+  getCalls(): PaymentRequest[] {
+    return this.calls.map((call) => ({ ...call }));
+  }
+
+  getCallCount(): number {
+    return this.calls.length;
+  }
+
+  getLastCall(): PaymentRequest | undefined {
+    const call = this.calls[this.calls.length - 1];
+    return call ? { ...call } : undefined;
+  }
+
+  reset(): void {
+    this.calls = [];
+    this.nextResult = 'success';
+    this.transactionCounter = 0;
+  }
+
+  async processPayment(request: PaymentRequest): Promise<PaymentResult> {
+    this.calls.push({ ...request });
+
+    if (
+      request.amount <= 0 ||
+      !request.customerId ||
+      !request.paymentMethodId ||
+      !request.idempotencyKey
+    ) {
       return {
         status: 'declined',
-        message: 'Invalid payment amount',
+        message: 'Invalid payment request',
       };
     }
 
@@ -42,9 +77,11 @@ export class MockPaymentProvider implements PaymentProvider {
       };
     }
 
+    this.transactionCounter += 1;
+
     return {
       status: 'success',
-      transactionId: `txn_${Date.now()}`,
+      transactionId: `txn_test_${this.transactionCounter}`,
     };
   }
 }

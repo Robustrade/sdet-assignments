@@ -57,7 +57,7 @@ function createAuditLog(
 }
 
 app.post('/subscriptions', (req, res) => {
-  const { customerId, plan } = req.body;
+  const { customerId, plan } = req.body || {};
 
   if (!customerId || !plan) {
     return res.status(400).json({
@@ -160,6 +160,16 @@ app.post('/subscriptions/:id/payments', async (req, res) => {
     });
   }
 
+  const body = req.body || {};
+
+  const paymentMethodId =
+    body.paymentMethodId || 'pm_test_default';
+
+  const idempotencyKey =
+    req.headers['idempotency-key']?.toString() ||
+    body.idempotencyKey ||
+    randomUUID();
+
   const invoice = {
     id: randomUUID(),
     subscriptionId: subscription.id,
@@ -171,9 +181,12 @@ app.post('/subscriptions/:id/payments', async (req, res) => {
 
   invoiceRepository.save(invoice);
 
-  const result = await paymentService.makePayment(
-    subscription.priceCents
-  );
+  const result = await paymentService.makePayment({
+    amount: subscription.priceCents,
+    customerId: subscription.customerId,
+    paymentMethodId,
+    idempotencyKey,
+  });
 
   const payment = {
     id: randomUUID(),
@@ -280,7 +293,7 @@ app.post('/webhooks/payment-provider', (req, res) => {
     event_type,
     subscription_id,
     payment_attempt_id,
-  } = req.body;
+  } = req.body || {};
 
   if (!event_id || !event_type || !subscription_id) {
     return res.status(400).json({
@@ -343,10 +356,7 @@ app.post('/webhooks/payment-provider', (req, res) => {
     if (payment_attempt_id) {
       successfulPaymentAttemptIds.add(payment_attempt_id);
     }
-
   } else if (event_type === 'payment.failed') {
-
-    // Ignore a late failure for an already successful payment attempt.
     if (
       payment_attempt_id &&
       successfulPaymentAttemptIds.has(payment_attempt_id)
@@ -395,7 +405,6 @@ app.post('/webhooks/payment-provider', (req, res) => {
         );
       }
     }
-
   } else if (event_type === 'payment.refunded') {
     const invoices = invoiceRepository.findBySubscriptionId(
       subscription.id
@@ -421,7 +430,6 @@ app.post('/webhooks/payment-provider', (req, res) => {
       'payment_refunded',
       `Refund webhook ${event_id} processed`
     );
-
   } else {
     return res.status(400).json({
       error: 'Unsupported event type',
