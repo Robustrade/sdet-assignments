@@ -1,16 +1,8 @@
+
 export type PaymentResult =
-  | {
-      status: 'success';
-      transactionId: string;
-    }
-  | {
-      status: 'declined';
-      message: string;
-    }
-  | {
-      status: 'timeout';
-      message: string;
-    };
+  | { status: 'success'; transactionId: string }
+  | { status: 'declined'; message: string }
+  | { status: 'timeout'; message: string };
 
 export interface PaymentProvider {
   processPayment(amount: number): Promise<PaymentResult>;
@@ -19,7 +11,9 @@ export interface PaymentProvider {
 export class MockPaymentProvider implements PaymentProvider {
   private nextResult: 'success' | 'declined' | 'timeout' = 'success';
 
-  setNextResult(result: 'success' | 'declined' | 'timeout'): void {
+  setNextResult(
+    result: 'success' | 'declined' | 'timeout'
+  ): void {
     this.nextResult = result;
   }
 
