@@ -86,6 +86,17 @@ export function createDatabase(
             outcome TEXT NOT NULL,
             received_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
+
+        CREATE UNIQUE INDEX IF NOT EXISTS
+    one_open_invoice_per_subscription
+ON invoices(subscription_id)
+WHERE status = 'open';
+
+CREATE UNIQUE INDEX IF NOT EXISTS
+    one_pending_payment_per_invoice
+ON payments(invoice_id)
+WHERE status = 'pending';
+
     `);
 
     return db;

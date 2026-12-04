@@ -2,6 +2,8 @@ import Database from 'better-sqlite3';
 
 import { randomUUID } from 'node:crypto';
 
+import { BillingService } from './BillingService';
+
 import {
     Subscription,
     SubscriptionStatus,
@@ -80,7 +82,7 @@ export class SubscriptionService {
         if (request.trial === false) {
 
             throw new Error(
-                'Immediate billing is not implemented yet'
+                'Use createPaidSubscription for immediate billing'
             );
 
         }
@@ -168,6 +170,35 @@ export class SubscriptionService {
             return this.getSubscription(id);
 
         })();
+
+    }
+
+    public async createPaidSubscription(
+        request: CreateSubscriptionRequest
+    ): Promise<Subscription> {
+
+        const subscription = this.createSubscription({
+            ...request,
+            trial: true
+        });
+
+        this.db.prepare(`
+        UPDATE subscriptions
+        SET trial_end = NULL,
+            next_billing_date = ?
+        WHERE id = ?
+    `).run(
+            this.clock().toISOString(),
+            subscription.id
+        );
+
+        const billing = new BillingService(
+            this.db,
+            this.paymentProvider,
+            this.clock
+        );
+
+        return billing.billSubscription(subscription.id);
 
     }
 
