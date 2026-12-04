@@ -1,4 +1,10 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import {
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
+
 import request from "supertest";
 
 import { createApp } from "../../src/api/app";
@@ -21,7 +27,10 @@ describe("Subscription API", () => {
       paymentProvider
     );
 
-    app = createApp(subscriptionService, "test-webhook-secret");
+    app = createApp(
+      subscriptionService,
+      "test-webhook-secret"
+    );
   });
 
   it("should create and retrieve a subscription", async () => {
@@ -34,7 +43,7 @@ describe("Subscription API", () => {
       });
 
     expect(createResponse.status).toBe(201);
-    expect(createResponse.body).toHaveProperty("id");
+    expect(createResponse.body.id).toBeDefined();
     expect(createResponse.body.customerId).toBe("customer_123");
     expect(createResponse.body.plan).toBe("basic");
     expect(createResponse.body.status).toBe("trialing");
@@ -58,10 +67,22 @@ describe("Subscription API", () => {
       });
 
     expect(response.status).toBe(400);
-    expect(response.body).toHaveProperty("error");
+    expect(response.body.error).toBeDefined();
   });
 
-  it("should return 404 when subscription does not exist", async () => {
+  it("should return 400 when customerId is empty", async () => {
+    const response = await request(app)
+      .post("/subscriptions")
+      .send({
+        customerId: "",
+        plan: "basic",
+        paymentMethodId: "pm_123",
+      });
+
+    expect(response.status).toBe(400);
+  });
+
+  it("should return 404 for an unknown subscription", async () => {
     const response = await request(app).get(
       "/subscriptions/sub_unknown"
     );
