@@ -98,7 +98,8 @@ export function createApp(
 
   // Get subscription
   app.get("/subscriptions/:id", (req: Request, res: Response) => {
-    const subscription = subscriptionService.getSubscription(req.params.id);
+    const subscriptionId = String(req.params.id);
+const subscription = subscriptionService.getSubscription(subscriptionId);
 
     if (!subscription) {
       return res.status(404).json({
@@ -114,9 +115,11 @@ export function createApp(
     "/subscriptions/:id/cancel",
     (req: Request, res: Response) => {
       try {
-        const subscription = subscriptionService.cancelSubscription(
-          req.params.id
-        );
+      const subscriptionId = String(req.params.id);
+
+const subscription = subscriptionService.cancelSubscription(
+  subscriptionId
+);
 
         return res.status(200).json(subscription);
       } catch (error) {
