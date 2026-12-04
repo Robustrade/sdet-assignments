@@ -293,7 +293,7 @@ export class BillingService {
 
     }
 
-    private finalizePayment(
+    public finalizePayment(
         subscriptionId: string,
         payment: Payment,
         result: PaymentResult

@@ -21,18 +21,25 @@ import {
 } from './services/BillingService';
 
 import {
+    WebhookService
+} from './services/WebhookService';
+
+import {
     createSubscriptionRoutes
 } from './routes/subscriptionRoutes';
+
+import {
+    createWebhookRoutes
+} from './routes/webhookRoutes';
 
 export function createApp(
     db: Database.Database,
     provider: PaymentProvider,
-    clock: () => Date = () => new Date()
+    clock: () => Date = () => new Date(),
+    webhookSecret: string = process.env.WEBHOOK_SECRET ?? ''
 ): Express {
 
     const app = express();
-
-    app.use(express.json());
 
     const subscriptions = new SubscriptionService(
         db,
@@ -46,7 +53,24 @@ export function createApp(
         clock
     );
 
-    // Register subscription endpoints
+    const webhookService = new WebhookService(
+        db,
+        billing
+    );
+
+    // STEP 1: Register webhook routes first
+    app.use(
+        '/webhooks',
+        createWebhookRoutes(
+            webhookService,
+            webhookSecret
+        )
+    );
+
+    // STEP 2: Enable JSON parsing
+    app.use(express.json());
+
+    // STEP 3: Register subscription routes
     app.use(
         '/subscriptions',
         createSubscriptionRoutes(
@@ -55,7 +79,7 @@ export function createApp(
         )
     );
 
-    // Health check endpoint
+    // Health check
     app.get('/health', (_req, res) => {
 
         res.status(200).json({
@@ -90,7 +114,6 @@ export function createApp(
             });
 
             return;
-
         }
 
         if (
@@ -103,7 +126,6 @@ export function createApp(
             });
 
             return;
-
         }
 
         if (message === 'Subscription not found') {
@@ -113,7 +135,6 @@ export function createApp(
             });
 
             return;
-
         }
 
         if ([
@@ -127,7 +148,6 @@ export function createApp(
             });
 
             return;
-
         }
 
         if (
@@ -142,7 +162,6 @@ export function createApp(
             });
 
             return;
-
         }
 
         res.status(500).json({
