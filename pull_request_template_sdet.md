@@ -244,6 +244,8 @@ Additional linting, build/type-checking, schema validation, and clean-install va
 
 ## Known Limitations / Next Steps
 
+
+
 - Persistence uses an in-memory repository rather than a real database.
 - Payment processing is simulated through a mock provider.
 - Webhook delivery is simulated rather than performed by an external payment provider.
