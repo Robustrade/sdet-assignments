@@ -1,0 +1,174 @@
+import Database from 'better-sqlite3';
+
+import { randomUUID } from 'node:crypto';
+
+import {
+    Subscription,
+    SubscriptionStatus,
+    SubscriptionEvent,
+    CreateSubscriptionRequest,
+    PLANS
+} from '../models/types';
+
+import {
+    SubscriptionRepository
+} from '../repositories/SubscriptionRepository';
+
+import {
+    SubscriptionStateMachine
+} from './SubscriptionStateMachine';
+
+import {
+    PaymentProvider
+} from '../providers/PaymentProvider';
+
+export class SubscriptionService {
+
+    private readonly repository: SubscriptionRepository;
+
+    private readonly stateMachine: SubscriptionStateMachine;
+
+    constructor(
+        private readonly db: Database.Database,
+        private readonly paymentProvider: PaymentProvider,
+        private readonly clock: () => Date = () => new Date()
+    ) {
+
+        this.repository = new SubscriptionRepository(db);
+
+        this.stateMachine = new SubscriptionStateMachine();
+
+    }
+
+    public createSubscription(
+        request: CreateSubscriptionRequest
+    ): Subscription {
+
+        // Validate customer ID
+        if (
+            typeof request.customer_id !== 'string' ||
+            !request.customer_id.trim()
+        ) {
+
+            throw new Error('Customer ID is required');
+
+        }
+
+        // Validate payment method
+        if (
+            typeof request.payment_method_id !== 'string' ||
+            !request.payment_method_id.trim()
+        ) {
+
+            throw new Error('Payment method is required');
+
+        }
+
+        // Validate subscription plan
+        if (
+            !Object.prototype.hasOwnProperty.call(
+                PLANS,
+                request.plan
+            )
+        ) {
+
+            throw new Error('Invalid plan');
+
+        }
+
+        // Immediate billing will be implemented in Phase 3.5B
+        if (request.trial === false) {
+
+            throw new Error(
+                'Immediate billing is not implemented yet'
+            );
+
+        }
+
+        const plan = PLANS[request.plan];
+
+        const now = this.clock();
+
+        const trialEnd = new Date(now.getTime());
+
+        trialEnd.setUTCDate(
+            trialEnd.getUTCDate() + plan.trialDays
+        );
+
+        const subscription: Subscription = {
+
+            id: `sub_${randomUUID()}`,
+
+            customer_id: request.customer_id,
+
+            plan: request.plan,
+
+            status: SubscriptionStatus.TRIALING,
+
+            payment_method_id: request.payment_method_id,
+
+            trial_end: trialEnd.toISOString(),
+
+            next_billing_date: trialEnd.toISOString(),
+
+            failed_attempts: 0,
+
+            created_at: now.toISOString(),
+
+            updated_at: now.toISOString()
+
+        };
+
+        return this.repository.create(subscription);
+
+    }
+
+    public getSubscription(id: string): Subscription {
+
+        const subscription = this.repository.findById(id);
+
+        if (!subscription) {
+
+            throw new Error('Subscription not found');
+
+        }
+
+        return subscription;
+
+    }
+
+    public cancelSubscription(id: string): Subscription {
+
+        return this.db.transaction(() => {
+
+            const subscription = this.getSubscription(id);
+
+            // Repeated cancellation is idempotent
+            if (
+                subscription.status ===
+                SubscriptionStatus.CANCELED
+            ) {
+
+                return subscription;
+
+            }
+
+            const nextStatus = this.stateMachine.transition(
+                subscription.status,
+                SubscriptionEvent.CANCEL
+            );
+
+            this.repository.updateStatus(
+                id,
+                nextStatus,
+                null,
+                this.clock().toISOString()
+            );
+
+            return this.getSubscription(id);
+
+        })();
+
+    }
+
+}
