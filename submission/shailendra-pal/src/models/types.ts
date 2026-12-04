@@ -85,3 +85,10 @@ export const PLANS = {
 };
 
 export const MAX_PAYMENT_ATTEMPTS = 3;
+
+export enum SubscriptionEvent {
+    PAYMENT_SUCCEEDED = 'payment.succeeded',
+    PAYMENT_FAILED = 'payment.failed',
+    RETRIES_EXHAUSTED = 'retries.exhausted',
+    CANCEL = 'cancel'
+}
