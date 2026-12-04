@@ -17,6 +17,7 @@ describe('Mock Payment Provider', () => {
         provider = new MockPaymentProvider();
 
         request = {
+            customer_id: 'cust_001',
             subscription_id: 'sub_001',
             invoice_id: 'inv_001',
             payment_method_id: 'pm_001',
@@ -157,6 +158,7 @@ describe('Mock Payment Provider', () => {
         await provider.charge(request);
 
         expect(provider.charge).toHaveBeenCalledWith({
+            customer_id: 'cust_001',
             subscription_id: 'sub_001',
             invoice_id: 'inv_001',
             payment_method_id: 'pm_001',

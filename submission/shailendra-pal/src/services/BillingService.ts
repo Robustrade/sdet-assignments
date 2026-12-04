@@ -252,12 +252,13 @@ export class BillingService {
 
         const request: PaymentRequest = {
 
+            customer_id: subscription.customer_id,
+
             subscription_id: subscriptionId,
 
             invoice_id: payment.invoice_id,
 
-            payment_method_id:
-                subscription.payment_method_id,
+            payment_method_id: subscription.payment_method_id,
 
             amount: payment.amount,
 

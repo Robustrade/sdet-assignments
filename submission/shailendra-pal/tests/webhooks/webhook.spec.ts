@@ -108,11 +108,18 @@ describe('Payment Provider Webhooks', () => {
         );
 
         const result = await provider.charge({
+            customer_id: 'cust_001',
+
             subscription_id: subscriptionId,
+
             invoice_id: payment.invoice_id,
+
             payment_method_id: 'pm_001',
+
             amount: payment.amount,
+
             currency: payment.currency,
+
             idempotency_key: payment.idempotency_key
         });
 

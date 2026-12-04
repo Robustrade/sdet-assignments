@@ -41,7 +41,9 @@ describe('Database Validation', () => {
                 'invoices',
                 'payments',
                 'webhook_events',
-                'delivery_audit'
+                'delivery_audit',
+                'customers',
+                'payment_methods'
             ])
         );
     });

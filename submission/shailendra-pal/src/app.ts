@@ -140,7 +140,9 @@ export function createApp(
         if ([
             'Invalid plan',
             'Customer ID is required',
-            'Payment method is required'
+            'Payment method is required',
+            'Unknown customer',
+            'Invalid payment method'
         ].includes(message)) {
 
             res.status(400).json({
@@ -148,6 +150,7 @@ export function createApp(
             });
 
             return;
+
         }
 
         if (

@@ -1,10 +1,19 @@
 export interface PaymentRequest {
+
+    customer_id: string;
+
     subscription_id: string;
+
     invoice_id: string;
+
     payment_method_id: string;
+
     amount: number;
+
     currency: string;
+
     idempotency_key: string;
+
 }
 
 export interface PaymentResult {

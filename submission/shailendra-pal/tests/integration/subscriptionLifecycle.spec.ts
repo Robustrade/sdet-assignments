@@ -363,11 +363,18 @@ describe('Subscription End-to-End Lifecycle', () => {
 
             expect(provider.charge)
                 .toHaveBeenCalledWith({
+                    customer_id: 'cust_001',
+
                     subscription_id: id,
+
                     invoice_id: invoice.id,
+
                     payment_method_id: 'pm_001',
+
                     amount,
+
                     currency: 'USD',
+
                     idempotency_key: payment.idempotency_key
                 });
 

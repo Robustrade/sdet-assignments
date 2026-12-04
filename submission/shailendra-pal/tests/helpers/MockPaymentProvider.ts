@@ -44,6 +44,7 @@ export class MockPaymentProvider implements PaymentProvider {
                 const original = existingPayment.request;
 
                 if (
+                    original.customer_id !== request.customer_id ||
                     original.amount !== request.amount ||
                     original.currency !== request.currency ||
                     original.invoice_id !== request.invoice_id ||

@@ -97,6 +97,30 @@ CREATE UNIQUE INDEX IF NOT EXISTS
 ON payments(invoice_id)
 WHERE status = 'pending';
 
+CREATE TABLE IF NOT EXISTS customers (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS payment_methods (
+    id TEXT PRIMARY KEY NOT NULL,
+    customer_id TEXT NOT NULL,
+
+    FOREIGN KEY (customer_id)
+        REFERENCES customers(id)
+);
+
+INSERT OR IGNORE INTO customers (id, name)
+VALUES
+    ('cust_001', 'Test Customer One'),
+    ('cust_002', 'Test Customer Two');
+
+INSERT OR IGNORE INTO payment_methods (id, customer_id)
+VALUES
+    ('pm_001', 'cust_001'),
+    ('pm_002', 'cust_002'),
+    ('pm_test_visa_4242', 'cust_001');
+
     `);
 
     return db;

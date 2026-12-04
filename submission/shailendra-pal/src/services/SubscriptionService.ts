@@ -24,11 +24,17 @@ import {
     PaymentProvider
 } from '../providers/PaymentProvider';
 
+import {
+    CustomerRepository
+} from '../repositories/CustomerRepository';
+
 export class SubscriptionService {
 
     private readonly repository: SubscriptionRepository;
 
     private readonly stateMachine: SubscriptionStateMachine;
+
+    private readonly customers: CustomerRepository;
 
     constructor(
         private readonly db: Database.Database,
@@ -39,6 +45,8 @@ export class SubscriptionService {
         this.repository = new SubscriptionRepository(db);
 
         this.stateMachine = new SubscriptionStateMachine();
+
+        this.customers = new CustomerRepository(db);
 
     }
 
@@ -84,6 +92,21 @@ export class SubscriptionService {
             throw new Error(
                 'Use createPaidSubscription for immediate billing'
             );
+
+        }
+
+        if (!this.customers.exists(request.customer_id)) {
+
+            throw new Error('Unknown customer');
+
+        }
+
+        if (!this.customers.ownsPaymentMethod(
+            request.customer_id,
+            request.payment_method_id
+        )) {
+
+            throw new Error('Invalid payment method');
 
         }
 
