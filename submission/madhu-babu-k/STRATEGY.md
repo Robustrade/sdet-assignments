@@ -141,12 +141,13 @@ tests/support/
   clients/              SubscriptionApiClient – typed methods; Supertest stays hidden behind it
   mocks/                MockPaymentProvider – queue of outcomes (succeed | decline | timeout), records calls
                         WebhookSimulator – signs payloads correctly, with a wrong secret, or not at all
+                        FakeClock – implements Clock; moves only via advance()/set()
   builders/             CustomerBuilder, CreateSubscriptionBuilder, WebhookEventBuilder
   assertions/           DbInspector + expectSubscriptionRow / expectInvoices / expectPayments
                         ProviderAssertions – call count and arguments
                         assertInvariants(ctx) – runs in afterEach for every spec
 tests/specs/
-  state-machine/  domain/  persistence/  api/  billing/  webhooks/  invariants/
+  state-machine/  domain/  persistence/  support/  api/  billing/  webhooks/  invariants/
 ```
 
 **Global invariants**, checked by `assertInvariants` after every test so that each scenario is also an invariant test:
