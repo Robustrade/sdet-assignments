@@ -191,4 +191,155 @@ export class DatabaseAssertions {
 
     }
 
+    public assertLifecycleInvariants(): void {
+
+        // Every active subscription must have
+        // a recorded successful payment history.
+
+        const activeWithoutPayment = this.db.prepare(`
+        SELECT s.id
+        FROM subscriptions s
+        WHERE s.status = 'active'
+        AND NOT EXISTS (
+            SELECT 1
+            FROM invoices i
+            JOIN payments p
+                ON p.invoice_id = i.id
+            WHERE i.subscription_id = s.id
+            AND p.status IN ('succeeded', 'refunded')
+        )
+    `).all();
+
+        expect(activeWithoutPayment).toHaveLength(0);
+
+        // Canceled subscriptions cannot have
+        // a future billing date.
+
+        const canceledWithBillingDate = this.db.prepare(`
+        SELECT id
+        FROM subscriptions
+        WHERE status = 'canceled'
+        AND next_billing_date IS NOT NULL
+    `).all();
+
+        expect(canceledWithBillingDate).toHaveLength(0);
+
+        // Active subscriptions should have
+        // a scheduled billing date.
+
+        const activeWithoutBillingDate = this.db.prepare(`
+        SELECT id
+        FROM subscriptions
+        WHERE status = 'active'
+        AND next_billing_date IS NULL
+    `).all();
+
+        expect(activeWithoutBillingDate).toHaveLength(0);
+
+        // Successful recovery resets failed attempts.
+
+        const activeWithFailedAttempts = this.db.prepare(`
+        SELECT id
+        FROM subscriptions
+        WHERE status = 'active'
+        AND failed_attempts != 0
+    `).all();
+
+        expect(activeWithFailedAttempts).toHaveLength(0);
+
+        this.assertNoOrphanRecords();
+
+    }
+
+    public assertFinancialInvariants(): void {
+
+        // One successful charge per invoice.
+
+        const duplicatePayments = this.db.prepare(`
+        SELECT invoice_id, COUNT(*) AS count
+        FROM payments
+        WHERE status IN ('succeeded', 'refunded')
+        GROUP BY invoice_id
+        HAVING COUNT(*) > 1
+    `).all();
+
+        expect(duplicatePayments).toHaveLength(0);
+
+        // Payment amount and currency must match
+        // the associated invoice.
+
+        const mismatchedPayments = this.db.prepare(`
+        SELECT p.id
+        FROM payments p
+        JOIN invoices i
+            ON p.invoice_id = i.id
+        WHERE p.amount != i.amount
+        OR p.currency != i.currency
+    `).all();
+
+        expect(mismatchedPayments).toHaveLength(0);
+
+        // Every paid invoice must have a recorded
+        // successful or subsequently refunded payment.
+
+        const paidWithoutPayment = this.db.prepare(`
+        SELECT i.id
+        FROM invoices i
+        WHERE i.status = 'paid'
+        AND NOT EXISTS (
+            SELECT 1
+            FROM payments p
+            WHERE p.invoice_id = i.id
+            AND p.status IN ('succeeded', 'refunded')
+        )
+    `).all();
+
+        expect(paidWithoutPayment).toHaveLength(0);
+
+        // Every successful or refunded payment
+        // must belong to a paid invoice.
+
+        const successfulWithoutPaidInvoice = this.db.prepare(`
+        SELECT p.id
+        FROM payments p
+        JOIN invoices i
+            ON p.invoice_id = i.id
+        WHERE p.status IN ('succeeded', 'refunded')
+        AND i.status != 'paid'
+    `).all();
+
+        expect(successfulWithoutPaidInvoice)
+            .toHaveLength(0);
+
+        // Finalized payments require provider references.
+
+        const missingProviderReference = this.db.prepare(`
+        SELECT id
+        FROM payments
+        WHERE status IN (
+            'succeeded',
+            'failed',
+            'refunded'
+        )
+        AND (
+            provider_reference IS NULL
+            OR TRIM(provider_reference) = ''
+        )
+    `).all();
+
+        expect(missingProviderReference)
+            .toHaveLength(0);
+
+        this.assertNoOrphanRecords();
+
+    }
+
+    public assertAllInvariants(): void {
+
+        this.assertLifecycleInvariants();
+
+        this.assertFinancialInvariants();
+
+    }
+
 }
