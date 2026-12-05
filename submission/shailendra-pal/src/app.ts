@@ -157,7 +157,11 @@ export function createApp(
             message === 'Subscription is canceled' ||
             message === 'No payment available for retry' ||
             message.startsWith('Invalid state transition') ||
-            message === 'Idempotency key conflict'
+            message === 'Idempotency key conflict' ||
+            message ===
+            'Cannot change plan while payment is overdue' ||
+            message ===
+            'Cannot change plan while billing is unresolved'
         ) {
 
             res.status(409).json({
@@ -165,6 +169,7 @@ export function createApp(
             });
 
             return;
+
         }
 
         res.status(500).json({

@@ -2,8 +2,11 @@ import Database from 'better-sqlite3';
 
 import {
     Subscription,
-    SubscriptionStatus
+    SubscriptionStatus,
+    PlanType
 } from '../models/types';
+
+
 
 export class SubscriptionRepository {
 
@@ -71,6 +74,25 @@ export class SubscriptionRepository {
             nextBillingDate,
             updatedAt,
             id
+        );
+
+    }
+
+    public updatePlan(
+        subscriptionId: string,
+        plan: PlanType,
+        updatedAt: string
+    ): void {
+
+        this.db.prepare(`
+        UPDATE subscriptions
+        SET plan = ?,
+            updated_at = ?
+        WHERE id = ?
+    `).run(
+            plan,
+            updatedAt,
+            subscriptionId
         );
 
     }

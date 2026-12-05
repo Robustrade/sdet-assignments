@@ -157,6 +157,25 @@ export function createSubscriptionRoutes(
 
     }));
 
+    router.patch(
+        '/:id/plan',
+        asyncHandler(async (req, res) => {
+
+            const id = String(req.params.id);
+
+            const newPlan = req.body?.plan;
+
+            const subscription =
+                subscriptions.changePlan(
+                    id,
+                    newPlan
+                );
+
+            res.status(200).json(subscription);
+
+        })
+    );
+
     return router;
 
 }

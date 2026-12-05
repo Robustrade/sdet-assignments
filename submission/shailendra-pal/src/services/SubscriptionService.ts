@@ -9,6 +9,7 @@ import {
     SubscriptionStatus,
     SubscriptionEvent,
     CreateSubscriptionRequest,
+    PlanType,
     PLANS
 } from '../models/types';
 
@@ -222,6 +223,98 @@ export class SubscriptionService {
         );
 
         return billing.billSubscription(subscription.id);
+
+    }
+
+    public changePlan(
+        subscriptionId: string,
+        newPlan: unknown
+    ): Subscription {
+
+        // Validate requested plan
+
+        if (
+            typeof newPlan !== 'string' ||
+            !Object.prototype.hasOwnProperty.call(
+                PLANS,
+                newPlan
+            )
+        ) {
+
+            throw new Error('Invalid plan');
+
+        }
+
+        return this.db.transaction(() => {
+
+            const subscription =
+                this.getSubscription(subscriptionId);
+
+            // Canceled subscriptions cannot change plan
+
+            if (
+                subscription.status ===
+                SubscriptionStatus.CANCELED
+            ) {
+
+                throw new Error(
+                    'Subscription is canceled'
+                );
+
+            }
+
+            // Prevent changes while payment is overdue
+
+            if (
+                subscription.status ===
+                SubscriptionStatus.PAST_DUE
+            ) {
+
+                throw new Error(
+                    'Cannot change plan while payment is overdue'
+                );
+
+            }
+
+            // Same plan request is idempotent
+
+            if (subscription.plan === newPlan) {
+
+                return subscription;
+
+            }
+
+            // Prevent changes while billing is unresolved
+
+            const openInvoice = this.db.prepare(`
+            SELECT id
+            FROM invoices
+            WHERE subscription_id = ?
+            AND status = 'open'
+            LIMIT 1
+        `).get(subscriptionId);
+
+            if (openInvoice) {
+
+                throw new Error(
+                    'Cannot change plan while billing is unresolved'
+                );
+
+            }
+
+            // Update selected plan
+
+            this.repository.updatePlan(
+                subscriptionId,
+                newPlan as PlanType,
+                this.clock().toISOString()
+            );
+
+            // Return updated database record
+
+            return this.getSubscription(subscriptionId);
+
+        })();
 
     }
 

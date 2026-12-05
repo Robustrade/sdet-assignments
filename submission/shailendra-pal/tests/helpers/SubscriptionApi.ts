@@ -88,4 +88,15 @@ export class SubscriptionApi {
 
     }
 
+    public changePlan(
+        subscriptionId: string,
+        plan?: string
+    ) {
+
+        return request(this.app)
+            .patch(`/subscriptions/${subscriptionId}/plan`)
+            .send({ plan });
+
+    }
+
 }
