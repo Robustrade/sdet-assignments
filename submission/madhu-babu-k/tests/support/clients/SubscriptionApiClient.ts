@@ -19,6 +19,11 @@ export interface SubscriptionDto {
   latestInvoice: InvoiceDto | null;
 }
 
+export interface WebhookAck {
+  received: true;
+  outcome: 'applied' | 'duplicate' | 'stale' | 'ignored';
+}
+
 /** On an error status, `body` holds `{ error: { code, message } }` instead. */
 export interface ApiResponse<T> {
   status: number;
@@ -43,6 +48,16 @@ export class SubscriptionApiClient {
 
   async get(id: string): Promise<ApiResponse<SubscriptionDto>> {
     const res = await request(this.app).get(`/subscriptions/${encodeURIComponent(id)}`);
+    return { status: res.status, body: res.body };
+  }
+
+  /** Sends the body exactly as given, so a signature over the raw bytes stays meaningful. */
+  async postWebhook(rawBody: string, headers: Record<string, string> = {}): Promise<ApiResponse<WebhookAck>> {
+    const res = await request(this.app)
+      .post('/webhooks/payment-provider')
+      .set('Content-Type', 'application/json')
+      .set(headers)
+      .send(rawBody);
     return { status: res.status, body: res.body };
   }
 

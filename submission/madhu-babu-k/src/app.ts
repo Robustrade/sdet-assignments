@@ -3,6 +3,7 @@ import type { Database } from 'better-sqlite3';
 import type { Clock } from './clock';
 import { errorHandler } from './http/errors';
 import { subscriptionRoutes } from './http/subscriptionRoutes';
+import { webhookRoutes } from './http/webhookRoutes';
 import type { PaymentProvider } from './payment/PaymentProvider';
 import { SubscriptionService } from './services/SubscriptionService';
 
@@ -11,11 +12,13 @@ export interface AppDeps {
   db: Database;
   paymentProvider: PaymentProvider;
   clock: Clock;
+  webhookSecret: string;
 }
 
 export function createApp(deps: AppDeps): Express {
   const app = express();
   app.use(subscriptionRoutes(new SubscriptionService(deps.db, deps.paymentProvider, deps.clock)));
+  app.use(webhookRoutes(deps.webhookSecret));
   app.use(errorHandler);
   return app;
 }

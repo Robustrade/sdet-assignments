@@ -84,7 +84,7 @@ Status is not a field that code can set freely. The repository exposes `applyTra
 | `GET /subscriptions/:id` | `200` | `404` `SUBSCRIPTION_NOT_FOUND` |
 | `POST /subscriptions/:id/cancel` | `200` with status `canceled` and `canceledAt` | `404` `SUBSCRIPTION_NOT_FOUND` · `409` `ALREADY_CANCELED` (nothing changes) |
 | `POST /internal/billing/run` | `200` `{attempted: n}` | — |
-| `POST /webhooks/payment-provider` | `200` `{received: true, outcome}`, where outcome is `applied`, `duplicate`, `stale` or `ignored` | `401` missing or invalid signature · `400` malformed payload or unknown event type |
+| `POST /webhooks/payment-provider` | `200` `{received: true, outcome}`, where outcome is `applied`, `duplicate`, `stale` or `ignored` | `401` `INVALID_SIGNATURE` (missing, malformed, wrong secret, or body changed after signing; checked first) · `400` `INVALID_WEBHOOK_PAYLOAD` or `UNKNOWN_EVENT_TYPE`. A rejected webhook writes no event row. |
 
 Subscription response shape:
 

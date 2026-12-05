@@ -6,14 +6,17 @@ import { DbInspector } from './assertions/DbInspector';
 import { SubscriptionApiClient } from './clients/SubscriptionApiClient';
 import { FakeClock } from './mocks/FakeClock';
 import { MockPaymentProvider } from './mocks/MockPaymentProvider';
+import { WebhookSimulator } from './mocks/WebhookSimulator';
 
 export interface TestContext {
   db: Database;
   inspect: DbInspector;
   provider: MockPaymentProvider;
   clock: FakeClock;
+  webhookSecret: string;
   app: Express;
   api: SubscriptionApiClient;
+  webhooks: WebhookSimulator;
 }
 
 /** A fresh seeded in-memory DB, mock provider, fake clock, app and client. Nothing is shared between calls. */
@@ -21,6 +24,9 @@ export function createTestContext(options: { now?: string } = {}): TestContext {
   const db = createDb();
   const provider = new MockPaymentProvider();
   const clock = new FakeClock(options.now);
-  const app = createApp({ db, paymentProvider: provider, clock });
-  return { db, inspect: new DbInspector(db), provider, clock, app, api: new SubscriptionApiClient(app) };
+  const webhookSecret = 'whsec_test_secret';
+  const app = createApp({ db, paymentProvider: provider, clock, webhookSecret });
+  const api = new SubscriptionApiClient(app);
+  const webhooks = new WebhookSimulator(api, webhookSecret);
+  return { db, inspect: new DbInspector(db), provider, clock, webhookSecret, app, api, webhooks };
 }

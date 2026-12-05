@@ -5,9 +5,8 @@ import { parseCreateSubscription } from './validate';
 
 export function subscriptionRoutes(service: SubscriptionService): Router {
   const router = Router();
-  router.use(express.json({ strict: false }));
-
-  router.post('/subscriptions', async (req, res) => {
+  // JSON parsing per route, so the webhook route still sees its raw body.
+  router.post('/subscriptions', express.json({ strict: false }), async (req, res) => {
     res.status(201).json(await service.create(parseCreateSubscription(req.body)));
   });
 
