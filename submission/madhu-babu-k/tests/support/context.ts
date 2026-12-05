@@ -19,8 +19,18 @@ export interface TestContext {
   webhooks: WebhookSimulator;
 }
 
-/** A fresh seeded in-memory DB, mock provider, fake clock, app and client. Nothing is shared between calls. */
-export function createTestContext(options: { now?: string } = {}): TestContext {
+const createdThisTest: TestContext[] = [];
+
+/** Contexts created since the last call; tests/support/setup.ts checks their invariants after each test. */
+export function takeCreatedContexts(): TestContext[] {
+  return createdThisTest.splice(0);
+}
+
+/**
+ * A fresh seeded in-memory DB, mock provider, fake clock, app and client. Nothing is shared between calls.
+ * `checkInvariants: false` is only for tests that corrupt the data on purpose.
+ */
+export function createTestContext(options: { now?: string; checkInvariants?: boolean } = {}): TestContext {
   const db = createDb();
   const provider = new MockPaymentProvider();
   const clock = new FakeClock(options.now);
@@ -28,5 +38,7 @@ export function createTestContext(options: { now?: string } = {}): TestContext {
   const app = createApp({ db, paymentProvider: provider, clock, webhookSecret });
   const api = new SubscriptionApiClient(app);
   const webhooks = new WebhookSimulator(api, webhookSecret);
-  return { db, inspect: new DbInspector(db), provider, clock, webhookSecret, app, api, webhooks };
+  const ctx = { db, inspect: new DbInspector(db), provider, clock, webhookSecret, app, api, webhooks };
+  if (options.checkInvariants !== false) createdThisTest.push(ctx);
+  return ctx;
 }

@@ -4,5 +4,6 @@ export default defineConfig({
   test: {
     globals: true,
     include: ['tests/**/*.spec.ts'],
+    setupFiles: ['tests/support/setup.ts'],
   },
 });

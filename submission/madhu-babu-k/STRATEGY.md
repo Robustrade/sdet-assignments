@@ -167,19 +167,22 @@ tests/support/
   assertions/           DbInspector + expectSubscriptionRow / expectInvoices / expectPayments
                         ProviderAssertions – call count and arguments
                         assertInvariants(ctx) – runs in afterEach for every spec
+  setup.ts              Vitest setup file: afterEach runs assertInvariants on every context the test created
 tests/specs/
   state-machine/  domain/  persistence/  support/  api/  billing/  webhooks/  invariants/
 ```
 
 **Global invariants**, checked by `assertInvariants` after every test so that each scenario is also an invariant test:
 
-1. No `active` subscription without at least one payment that succeeded.
+1. No `active` subscription without at least one payment that succeeded (a later refund still counts, A7).
 2. A `canceled` subscription has no transition out of it in the audit log.
 3. `webhook_events.event_id` values are unique, and no `provider_charge_id` appears twice.
 4. Provider calls equal the number of invoices that had a billing attempt. Each call's amount matches its invoice amount, which matches the plan price.
 5. For every subscription, the API's `GET` result matches its database row.
 6. No contradictions: an `active` subscription's latest invoice is never `failed` with no later success.
 7. Every subscription's `status` equals the `to` of its last audit-log row.
+
+Invariant 3 is also enforced by the schema, so it can't be broken from a test; the check guards against a schema change. Each of the others has a spec in `invariants/` that corrupts the data on purpose (with `createTestContext({ checkInvariants: false })`) and proves the check catches it.
 
 ## 10. Scenario coverage
 
