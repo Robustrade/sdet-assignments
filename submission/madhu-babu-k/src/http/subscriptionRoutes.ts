@@ -20,5 +20,9 @@ export function subscriptionRoutes(service: SubscriptionService): Router {
     res.json(view);
   });
 
+  router.post('/subscriptions/:id/cancel', (req, res) => {
+    res.json(service.cancel(req.params.id));
+  });
+
   return router;
 }

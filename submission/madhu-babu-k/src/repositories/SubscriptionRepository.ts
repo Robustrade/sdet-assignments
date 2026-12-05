@@ -47,6 +47,20 @@ export class SubscriptionRepository {
     })();
   }
 
+  /**
+   * Moves an existing subscription to `to`, reading its current status inside the transaction.
+   * Throws IllegalTransitionError for anything outside the table. Canceling also stamps canceled_at.
+   */
+  applyTransition(id: string, to: SubscriptionStatus, meta: TransitionMeta): void {
+    this.db.transaction(() => {
+      const current = this.findById(id)!;
+      transition(current.status, to);
+      const canceledAt = to === 'canceled' ? meta.at : current.canceledAt;
+      this.db.prepare('UPDATE subscriptions SET status = ?, canceled_at = ? WHERE id = ?').run(to, canceledAt, id);
+      this.recordTransition(id, current.status, to, meta);
+    })();
+  }
+
   private recordTransition(subscriptionId: string, from: FromStatus, to: SubscriptionStatus, meta: TransitionMeta): void {
     this.db
       .prepare(

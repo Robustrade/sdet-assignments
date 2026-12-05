@@ -135,3 +135,30 @@ describe('POST /subscriptions – check order', () => {
     expect(ctx.provider.calls[0].idempotencyKey).toBe(sub.latestInvoice!.id);
   });
 });
+
+describe('POST /subscriptions/:id/cancel – rejected', () => {
+  it('cancel twice: 409 ALREADY_CANCELED, and nothing changes', async () => {
+    const ctx = createTestContext({ now: '2026-01-01T00:00:00.000Z' });
+    const sub = await ctx.api.createOk(aSubscriptionRequest().build());
+    await ctx.api.cancel(sub.id);
+    ctx.clock.advance({ days: 1 });
+    const rowBefore = ctx.inspect.subscription(sub.id);
+    const countsBefore = ctx.inspect.counts();
+
+    const res = await ctx.api.cancel(sub.id);
+
+    expect(res).toEqual({ status: 409, body: errorWith('ALREADY_CANCELED') });
+    expect(ctx.inspect.subscription(sub.id)).toEqual(rowBefore);
+    expect(ctx.inspect.counts()).toEqual(countsBefore);
+    expect(ctx.provider.calls).toHaveLength(1);
+  });
+
+  it('unknown id: 404 SUBSCRIPTION_NOT_FOUND, and nothing is written', async () => {
+    const ctx = createTestContext();
+
+    const res = await ctx.api.cancel('sub_missing');
+
+    expect(res).toEqual({ status: 404, body: errorWith('SUBSCRIPTION_NOT_FOUND') });
+    expectNothingHappened(ctx);
+  });
+});

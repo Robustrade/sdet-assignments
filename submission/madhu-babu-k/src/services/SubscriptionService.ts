@@ -133,6 +133,14 @@ export class SubscriptionService {
     return plan;
   }
 
+  cancel(id: string): SubscriptionView {
+    const sub = this.subscriptions.findById(id);
+    if (!sub) throw new ServiceError(404, 'SUBSCRIPTION_NOT_FOUND', `Subscription ${id} not found`);
+    if (sub.status === 'canceled') throw new ServiceError(409, 'ALREADY_CANCELED', `Subscription ${id} is already canceled`);
+    this.subscriptions.applyTransition(id, 'canceled', { trigger: 'cancel', at: this.clock.now().toISOString() });
+    return this.get(id)!;
+  }
+
   get(id: string): SubscriptionView | undefined {
     const sub = this.subscriptions.findById(id);
     if (!sub) return undefined;
