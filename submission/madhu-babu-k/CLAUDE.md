@@ -16,3 +16,4 @@
   - Comments only where the why isn't obvious.
 - Before finishing a step, re-read the new code and simplify anything that's more complex than it needs to be.
 - At the end of each step, run the tests, commit with a clear message, and reply in 3 lines max: what was added, the test count, and the commit hash.
+- Commit messages: plain message only. Do not add Co-Authored-By or any other trailer lines.
