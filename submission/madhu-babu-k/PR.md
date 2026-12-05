@@ -115,9 +115,14 @@ I also ran all four from a fresh `git archive` export of the branch, to check th
 - **Next steps:** reconcile pending invoices instead of waiting for webhooks; test against a file-based database or Postgres; add contract tests against the provider's real webhook schema.
 
 ## Responsible AI Usage
-- Did you use AI tools?
-- Where did they help?
-- What did you personally verify or correct?
+- **Did you use AI tools?** Yes. I used Claude (chat) for planning and the first draft of STRATEGY.md, and Claude Code in VS Code for the implementation.
+- **Where did they help?** Drafting the strategy, scaffolding the project, and writing the code and tests one step at a time from STRATEGY.md: a failing test first, then the code to make it pass. A project `CLAUDE.md` set the rules: follow STRATEGY.md, test first, one step at a time, ask before adding packages.
+- **What did you personally verify or correct?**
+  - I set the domain assumptions, such as a timeout leaving the subscription `past_due` and a separate billing run at trial end.
+  - I reviewed each step's diff and test run before moving to the next.
+  - After the first few steps, I asked for the code to be simplified and added "keep code simple" rules to CLAUDE.md.
+  - I chose to pin TypeScript 6.0.3 so ESLint would work.
+  - I checked the clean-install run (`git archive` export, `npm ci`, test, lint, typecheck) that Claude Code performed.
 
 ## Author Checklist
 - [x] Linting passes
