@@ -11,7 +11,6 @@ export interface AppDeps {
   db: Database;
   paymentProvider: PaymentProvider;
   clock: Clock;
-  webhookSecret: string;
 }
 
 export function createApp(deps: AppDeps): Express {

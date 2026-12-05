@@ -33,12 +33,9 @@ export class IllegalTransitionError extends Error {
   }
 }
 
-export function canTransition(from: FromStatus, to: SubscriptionStatus): boolean {
-  return TRANSITIONS.some((t) => t.from === from && t.to === to);
-}
-
 /** Returns `to` if the move is in the table, otherwise throws IllegalTransitionError. */
 export function transition(from: FromStatus, to: SubscriptionStatus): SubscriptionStatus {
-  if (!canTransition(from, to)) throw new IllegalTransitionError(from, to);
+  const allowed = TRANSITIONS.some((t) => t.from === from && t.to === to);
+  if (!allowed) throw new IllegalTransitionError(from, to);
   return to;
 }

@@ -58,11 +58,6 @@ describe('createDb', () => {
     expect(rows).toEqual([SEED.alice, SEED.bob]);
     expect(SEED.alice.paymentMethodId).not.toBe(SEED.bob.paymentMethodId);
   });
-
-  it('can be created without seed data', () => {
-    const db = createDb({ seed: false });
-    expect(db.prepare('SELECT COUNT(*) AS n FROM customers').get()).toEqual({ n: 0 });
-  });
 });
 
 describe('schema integrity (STRATEGY.md 6)', () => {

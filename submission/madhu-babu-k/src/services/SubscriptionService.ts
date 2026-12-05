@@ -4,7 +4,7 @@ import { getPlan, type Plan } from '../domain/plans';
 import { newId } from '../ids';
 import { PaymentTimeoutError, type ChargeRequest, type ChargeResult, type PaymentProvider } from '../payment/PaymentProvider';
 import { CustomerRepository } from '../repositories/CustomerRepository';
-import { InvoiceRepository, type Invoice } from '../repositories/InvoiceRepository';
+import { InvoiceRepository, type Invoice, type InvoiceStatus } from '../repositories/InvoiceRepository';
 import { PaymentRepository } from '../repositories/PaymentRepository';
 import { SubscriptionRepository, type Subscription } from '../repositories/SubscriptionRepository';
 import { ServiceError } from './errors';
@@ -28,6 +28,11 @@ export interface SubscriptionView {
   latestInvoice: Pick<Invoice, 'id' | 'amount' | 'currency' | 'status'> | null;
 }
 
+function invoiceStatusFor(result: ChargeResult | 'timeout'): InvoiceStatus {
+  if (result === 'timeout') return 'pending';
+  return result.status === 'succeeded' ? 'paid' : 'failed';
+}
+
 export class SubscriptionService {
   private readonly customers: CustomerRepository;
   private readonly subscriptions: SubscriptionRepository;
@@ -49,22 +54,23 @@ export class SubscriptionService {
     const plan = this.checkBusinessRules(input);
     const now = this.clock.now();
     const at = now.toISOString();
-    const base = {
+    const meta = { trigger: 'create', at };
+    const sub = {
       id: newId('sub'),
       customerId: input.customerId,
       planId: plan.id,
       paymentMethodId: input.paymentMethodId,
+      trialEndsAt: null as string | null,
       createdAt: at,
     };
 
     if (plan.trialDays > 0) {
-      const trialEndsAt = new Date(now.getTime() + plan.trialDays * DAY_MS).toISOString();
-      this.subscriptions.insert({ ...base, trialEndsAt }, 'trialing', { trigger: 'create', at });
-      return this.get(base.id)!;
+      sub.trialEndsAt = new Date(now.getTime() + plan.trialDays * DAY_MS).toISOString();
+      this.subscriptions.insert(sub, 'trialing', meta);
+      return this.get(sub.id)!;
     }
 
-    // A4/A5: charge first (async), then write subscription + invoice + payment in one transaction,
-    // so a failed request leaves no partial rows.
+    // Charge first, then write everything in one transaction, so a failed request leaves no partial rows.
     const invoiceId = newId('inv');
     const result = await this.chargeOrTimeout({
       amount: plan.amount,
@@ -73,38 +79,34 @@ export class SubscriptionService {
       paymentMethodId: input.paymentMethodId,
       idempotencyKey: invoiceId,
     });
+    const paid = result !== 'timeout' && result.status === 'succeeded';
 
     this.db.transaction(() => {
-      if (result === 'timeout') {
-        // A6: outcome unknown – invoice stays pending, no payment row, subscription is unpaid.
-        this.subscriptions.insert({ ...base, trialEndsAt: null }, 'past_due', { trigger: 'create', at });
-        this.invoices.insert({ id: invoiceId, subscriptionId: base.id, amount: plan.amount, currency: plan.currency, status: 'pending', createdAt: at });
-        return;
-      }
-      const succeeded = result.status === 'succeeded';
-      this.subscriptions.insert({ ...base, trialEndsAt: null }, succeeded ? 'active' : 'past_due', { trigger: 'create', at });
+      this.subscriptions.insert(sub, paid ? 'active' : 'past_due', meta);
       this.invoices.insert({
         id: invoiceId,
-        subscriptionId: base.id,
+        subscriptionId: sub.id,
         amount: plan.amount,
         currency: plan.currency,
-        status: succeeded ? 'paid' : 'failed',
+        status: invoiceStatusFor(result),
         createdAt: at,
       });
+      // A6: on timeout the outcome is unknown, so no payment row is written.
+      if (result === 'timeout') return;
       this.payments.insert({
         id: newId('pay'),
         invoiceId,
         providerChargeId: result.chargeId,
         amount: plan.amount,
-        status: succeeded ? 'succeeded' : 'failed',
+        status: paid ? 'succeeded' : 'failed',
         failureReason: result.status === 'declined' ? result.reason : null,
         createdAt: at,
       });
     })();
-    return this.get(base.id)!;
+    return this.get(sub.id)!;
   }
 
-  /** Only PaymentTimeoutError is an expected outcome; any other provider error propagates (500, nothing written). */
+  /** A timeout is an expected outcome (A6). Any other provider error propagates: 500, nothing written. */
   private async chargeOrTimeout(request: ChargeRequest): Promise<ChargeResult | 'timeout'> {
     try {
       return await this.provider.charge(request);

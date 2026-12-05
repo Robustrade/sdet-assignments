@@ -10,7 +10,6 @@ describe('createTestContext', () => {
     expect(ctx.clock).toBeInstanceOf(FakeClock);
     expect(ctx.provider.calls).toEqual([]);
     expect(ctx.clock.now().toISOString()).toBe('2026-01-01T00:00:00.000Z');
-    expect(ctx.webhookSecret).toEqual(expect.any(String));
     expect(ctx.db.prepare('SELECT COUNT(*) AS n FROM customers').get()).toEqual({ n: 2 });
     expect(ctx.inspect.counts().subscriptions).toBe(0);
     expect(SEED.alice.customerId).toBeTruthy();

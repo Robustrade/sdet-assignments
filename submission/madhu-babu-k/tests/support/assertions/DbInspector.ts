@@ -49,6 +49,14 @@ export interface TransitionRow {
   at: string;
 }
 
+export interface RowCounts {
+  subscriptions: number;
+  invoices: number;
+  payments: number;
+  webhookEvents: number;
+  transitions: number;
+}
+
 const SUBSCRIPTION_COLS = `id, customer_id AS customerId, plan_id AS planId, payment_method_id AS paymentMethodId,
   status, trial_ends_at AS trialEndsAt, canceled_at AS canceledAt, last_event_at AS lastEventAt, created_at AS createdAt`;
 const INVOICE_COLS = `id, subscription_id AS subscriptionId, amount, currency, status, created_at AS createdAt`;
@@ -105,8 +113,8 @@ export class DbInspector {
     );
   }
 
-  counts(): { subscriptions: number; invoices: number; payments: number; webhookEvents: number; transitions: number } {
-    return this.query<{ subscriptions: number; invoices: number; payments: number; webhookEvents: number; transitions: number }>(
+  counts(): RowCounts {
+    return this.query<RowCounts>(
       `SELECT
          (SELECT COUNT(*) FROM subscriptions) AS subscriptions,
          (SELECT COUNT(*) FROM invoices) AS invoices,

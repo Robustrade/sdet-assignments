@@ -12,7 +12,6 @@ export interface TestContext {
   inspect: DbInspector;
   provider: MockPaymentProvider;
   clock: FakeClock;
-  webhookSecret: string;
   app: Express;
   api: SubscriptionApiClient;
 }
@@ -22,7 +21,6 @@ export function createTestContext(options: { now?: string } = {}): TestContext {
   const db = createDb();
   const provider = new MockPaymentProvider();
   const clock = new FakeClock(options.now);
-  const webhookSecret = 'whsec_test_secret';
-  const app = createApp({ db, paymentProvider: provider, clock, webhookSecret });
-  return { db, inspect: new DbInspector(db), provider, clock, webhookSecret, app, api: new SubscriptionApiClient(app) };
+  const app = createApp({ db, paymentProvider: provider, clock });
+  return { db, inspect: new DbInspector(db), provider, clock, app, api: new SubscriptionApiClient(app) };
 }

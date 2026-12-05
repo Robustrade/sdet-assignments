@@ -1,10 +1,6 @@
 import { SEED } from '../../../src/db/seed';
 
-export interface CreateSubscriptionRequest {
-  customerId: string;
-  planId: string;
-  paymentMethodId: string;
-}
+type Field = 'customerId' | 'planId' | 'paymentMethodId';
 
 /** Valid by default (Alice, basic, her own card). Scenarios change only what matters to them. */
 export class CreateSubscriptionBuilder {
@@ -28,18 +24,18 @@ export class CreateSubscriptionBuilder {
   }
 
   /** Any value, including the wrong type, for malformed-request scenarios. */
-  with(field: keyof CreateSubscriptionRequest, value: unknown): this {
+  with(field: Field, value: unknown): this {
     this.fields[field] = value;
     return this;
   }
 
-  without(field: keyof CreateSubscriptionRequest): this {
+  without(field: Field): this {
     delete this.fields[field];
     return this;
   }
 
-  build(): CreateSubscriptionRequest {
-    return { ...this.fields } as unknown as CreateSubscriptionRequest;
+  build(): Record<string, unknown> {
+    return { ...this.fields };
   }
 }
 

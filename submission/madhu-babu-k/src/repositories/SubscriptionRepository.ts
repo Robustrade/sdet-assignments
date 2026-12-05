@@ -34,8 +34,8 @@ export class SubscriptionRepository {
   }
 
   /** (new) -> status. Throws IllegalTransitionError for a status the table does not allow at creation. */
-  insert(sub: NewSubscription, status: SubscriptionStatus, meta: TransitionMeta): Subscription {
-    return this.db.transaction(() => {
+  insert(sub: NewSubscription, status: SubscriptionStatus, meta: TransitionMeta): void {
+    this.db.transaction(() => {
       const to = transition(null, status);
       this.db
         .prepare(
@@ -44,7 +44,6 @@ export class SubscriptionRepository {
         )
         .run(sub.id, sub.customerId, sub.planId, sub.paymentMethodId, to, sub.trialEndsAt, sub.createdAt);
       this.recordTransition(sub.id, null, to, meta);
-      return this.findById(sub.id)!;
     })();
   }
 
