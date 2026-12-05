@@ -43,6 +43,17 @@ export class WebhookService {
     const invoice = this.invoices.findById(event.data.invoice_id);
     if (!invoice) return 'ignored';
 
+    // A9: an event older than the last one applied to this subscription changes nothing.
+    const sub = this.subscriptions.findById(invoice.subscriptionId)!;
+    const eventAt = new Date(event.created_at).toISOString();
+    if (sub.lastEventAt && eventAt < sub.lastEventAt) return 'stale';
+
+    const outcome = this.applyByType(event, invoice, now);
+    if (outcome === 'applied') this.subscriptions.setLastEventAt(sub.id, eventAt);
+    return outcome;
+  }
+
+  private applyByType(event: WebhookEvent, invoice: Invoice, now: string): WebhookOutcome {
     switch (event.type) {
       case 'payment.succeeded':
         return this.applySucceeded(event, invoice, now);
@@ -53,8 +64,9 @@ export class WebhookService {
     }
   }
 
+  /** A newer success can settle a pending or a failed invoice. */
   private applySucceeded(event: WebhookEvent, invoice: Invoice, now: string): WebhookOutcome {
-    if (invoice.status !== 'pending') return 'ignored';
+    if (invoice.status !== 'pending' && invoice.status !== 'failed') return 'ignored';
     this.invoices.setStatus(invoice.id, 'paid');
     this.recordPayment(event, 'succeeded', now);
     this.moveSubscriptionTo(invoice.subscriptionId, 'active', event, now);
@@ -92,10 +104,13 @@ export class WebhookService {
     });
   }
 
-  /** No-op when already there; otherwise goes through the state machine and the audit log. */
+  /**
+   * No-op when already there, or when canceled: canceled is terminal, so a late event only
+   * records the money facts. Otherwise goes through the state machine and the audit log.
+   */
   private moveSubscriptionTo(subscriptionId: string, to: 'active' | 'past_due', event: WebhookEvent, now: string): void {
     const sub = this.subscriptions.findById(subscriptionId)!;
-    if (sub.status === to) return;
+    if (sub.status === to || sub.status === 'canceled') return;
     this.subscriptions.applyTransition(subscriptionId, to, { trigger: event.type, at: now, eventId: event.id });
   }
 }

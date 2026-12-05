@@ -113,11 +113,11 @@ Event handling (each event in one transaction, event row first):
 
 | Event | Applied when | Effect | Otherwise |
 |---|---|---|---|
-| `payment.succeeded` | invoice is `pending` | invoice `paid`, succeeded payment row, subscription → `active` | `ignored` |
+| `payment.succeeded` | invoice is `pending` or `failed` | invoice `paid`, succeeded payment row, subscription → `active` | `ignored` |
 | `payment.failed` | invoice is `pending` | invoice `failed`, failed payment row with reason, subscription → `past_due` | `ignored` (a failure can't regress a settled invoice) |
 | `payment.refunded` | invoice is `paid` and has a succeeded payment with that `charge_id` | payment and invoice `refunded`, lifecycle unchanged (A7) | `ignored` |
 
-An unknown `invoice_id` is `ignored`. A repeated `event_id` is `duplicate` and changes nothing, even if the payload differs.
+An unknown `invoice_id` is `ignored`. A repeated `event_id` is `duplicate` and changes nothing, even if the payload differs. An event whose `created_at` is older than the subscription's `last_event_at` is `stale` (instants are compared, not strings); applied events move `last_event_at` forward. A late event for a `canceled` subscription still updates the invoice and payment (the money moved) but never changes the status: canceled is terminal.
 
 ## 6. Persistence
 

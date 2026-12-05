@@ -61,6 +61,10 @@ export class SubscriptionRepository {
     })();
   }
 
+  setLastEventAt(id: string, at: string): void {
+    this.db.prepare('UPDATE subscriptions SET last_event_at = ? WHERE id = ?').run(at, id);
+  }
+
   private recordTransition(subscriptionId: string, from: FromStatus, to: SubscriptionStatus, meta: TransitionMeta): void {
     this.db
       .prepare(
