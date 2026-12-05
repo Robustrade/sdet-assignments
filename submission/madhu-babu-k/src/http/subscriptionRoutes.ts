@@ -1,13 +1,14 @@
 import express, { Router } from 'express';
 import type { SubscriptionService } from '../services/SubscriptionService';
 import { errorBody } from './errors';
+import { parseCreateSubscription } from './validate';
 
 export function subscriptionRoutes(service: SubscriptionService): Router {
   const router = Router();
-  router.use(express.json());
+  router.use(express.json({ strict: false }));
 
   router.post('/subscriptions', async (req, res) => {
-    res.status(201).json(await service.create(req.body));
+    res.status(201).json(await service.create(parseCreateSubscription(req.body)));
   });
 
   router.get('/subscriptions/:id', (req, res) => {

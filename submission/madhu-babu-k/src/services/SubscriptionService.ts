@@ -1,11 +1,13 @@
 import type { Database } from 'better-sqlite3';
 import type { Clock } from '../clock';
-import { getPlan } from '../domain/plans';
+import { getPlan, type Plan } from '../domain/plans';
 import { newId } from '../ids';
 import type { PaymentProvider } from '../payment/PaymentProvider';
+import { CustomerRepository } from '../repositories/CustomerRepository';
 import { InvoiceRepository, type Invoice } from '../repositories/InvoiceRepository';
 import { PaymentRepository } from '../repositories/PaymentRepository';
 import { SubscriptionRepository, type Subscription } from '../repositories/SubscriptionRepository';
+import { ServiceError } from './errors';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -27,6 +29,7 @@ export interface SubscriptionView {
 }
 
 export class SubscriptionService {
+  private readonly customers: CustomerRepository;
   private readonly subscriptions: SubscriptionRepository;
   private readonly invoices: InvoiceRepository;
   private readonly payments: PaymentRepository;
@@ -36,13 +39,14 @@ export class SubscriptionService {
     private readonly provider: PaymentProvider,
     private readonly clock: Clock,
   ) {
+    this.customers = new CustomerRepository(db);
     this.subscriptions = new SubscriptionRepository(db);
     this.invoices = new InvoiceRepository(db);
     this.payments = new PaymentRepository(db);
   }
 
   async create(input: CreateSubscriptionInput): Promise<SubscriptionView> {
-    const plan = getPlan(input.planId)!; // input validation: Step 6
+    const plan = this.checkBusinessRules(input);
     const now = this.clock.now();
     const at = now.toISOString();
     const base = {
@@ -85,6 +89,23 @@ export class SubscriptionService {
       });
     })();
     return this.get(base.id)!;
+  }
+
+  /** 422 checks, all before any write or provider call. */
+  private checkBusinessRules(input: CreateSubscriptionInput): Plan {
+    const plan = getPlan(input.planId);
+    if (!plan) throw new ServiceError(422, 'UNKNOWN_PLAN', `Unknown plan ${input.planId}`);
+    if (!this.customers.exists(input.customerId)) {
+      throw new ServiceError(422, 'UNKNOWN_CUSTOMER', `Unknown customer ${input.customerId}`);
+    }
+    const owner = this.customers.paymentMethodOwner(input.paymentMethodId);
+    if (owner === undefined) {
+      throw new ServiceError(422, 'UNKNOWN_PAYMENT_METHOD', `Unknown payment method ${input.paymentMethodId}`);
+    }
+    if (owner !== input.customerId) {
+      throw new ServiceError(422, 'PAYMENT_METHOD_NOT_OWNED', `Payment method ${input.paymentMethodId} does not belong to ${input.customerId}`);
+    }
+    return plan;
   }
 
   get(id: string): SubscriptionView | undefined {

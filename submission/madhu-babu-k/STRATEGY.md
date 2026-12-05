@@ -80,8 +80,8 @@ Status is not a field that code can set freely. The repository exposes `applyTra
 
 | Method and path | Success | Errors |
 |---|---|---|
-| `POST /subscriptions` `{customerId, planId, paymentMethodId}` | `201` with the subscription and its latest invoice | `400` missing or malformed fields · `422` unknown plan, unknown customer, or a payment method that doesn't belong to the customer |
-| `GET /subscriptions/:id` | `200` | `404` |
+| `POST /subscriptions` `{customerId, planId, paymentMethodId}` | `201` with the subscription and its latest invoice | `400` `INVALID_REQUEST` (missing, empty or non-string fields; non-object body) or `MALFORMED_JSON` · `422` `UNKNOWN_PLAN`, `UNKNOWN_CUSTOMER`, `UNKNOWN_PAYMENT_METHOD`, `PAYMENT_METHOD_NOT_OWNED`. Shape (400) is checked before business rules (422); nothing is written and the provider is not called. |
+| `GET /subscriptions/:id` | `200` | `404` `SUBSCRIPTION_NOT_FOUND` |
 | `POST /subscriptions/:id/cancel` | `200` with status `canceled` | `404` · `409` already canceled |
 | `POST /internal/billing/run` | `200` `{attempted: n}` | — |
 | `POST /webhooks/payment-provider` | `200` `{received: true, outcome}`, where outcome is `applied`, `duplicate`, `stale` or `ignored` | `401` missing or invalid signature · `400` malformed payload or unknown event type |
