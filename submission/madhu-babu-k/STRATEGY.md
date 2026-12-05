@@ -107,7 +107,7 @@ Error shape: `{ "error": { "code": "UNKNOWN_PLAN", "message": "…" } }`.
 | invoices | subscription_id, amount, status (pending, paid, failed, refunded) | FK, `CHECK(amount > 0)` |
 | payments | invoice_id, provider_charge_id, status (succeeded, failed, refunded), failure_reason | `UNIQUE(provider_charge_id)` |
 | webhook_events | event_id **PK**, type, payload, outcome, received_at | PK is the deduplication guard |
-| subscription_transitions | subscription_id, from, to, trigger, event_id, at | the audit log |
+| subscription_transitions | subscription_id, from_status, to_status, trigger, event_id, at (`from`/`to` are SQL keywords; a NULL `from_status` means "(new)") | the audit log, `CHECK` on both statuses |
 
 Each webhook is processed in a single SQLite transaction: insert the `event_id` first, then apply side effects. If the insert hits the primary-key conflict, the event is a duplicate and nothing else runs. If any side effect fails, the whole transaction rolls back, including the event row, so a provider redelivery can still be processed.
 
@@ -146,7 +146,7 @@ tests/support/
                         ProviderAssertions – call count and arguments
                         assertInvariants(ctx) – runs in afterEach for every spec
 tests/specs/
-  state-machine/  api/  billing/  webhooks/  invariants/
+  state-machine/  domain/  persistence/  api/  billing/  webhooks/  invariants/
 ```
 
 **Global invariants**, checked by `assertInvariants` after every test so that each scenario is also an invariant test:
