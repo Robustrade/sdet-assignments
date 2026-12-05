@@ -83,7 +83,7 @@ Status is not a field that code can set freely. The repository exposes `applyTra
 | `POST /subscriptions` `{customerId, planId, paymentMethodId}` | `201` with the subscription and its latest invoice | `400` `INVALID_REQUEST` (missing, empty or non-string fields; non-object body) or `MALFORMED_JSON` · `422` `UNKNOWN_PLAN`, `UNKNOWN_CUSTOMER`, `UNKNOWN_PAYMENT_METHOD`, `PAYMENT_METHOD_NOT_OWNED`. Shape (400) is checked before business rules (422); nothing is written and the provider is not called. |
 | `GET /subscriptions/:id` | `200` | `404` `SUBSCRIPTION_NOT_FOUND` |
 | `POST /subscriptions/:id/cancel` | `200` with status `canceled` and `canceledAt` | `404` `SUBSCRIPTION_NOT_FOUND` · `409` `ALREADY_CANCELED` (nothing changes) |
-| `POST /internal/billing/run` | `200` `{attempted: n}` | — |
+| `POST /internal/billing/run` | `200` `{attempted: n}`: bills each `trialing` subscription whose `trial_ends_at` ≤ now and that has no invoice yet. A pending invoice is written before the provider call, so a re-run or an overlapping run skips it. | — |
 | `POST /webhooks/payment-provider` | `200` `{received: true, outcome}`, where outcome is `applied`, `duplicate`, `stale` or `ignored` | `401` `INVALID_SIGNATURE` (missing, malformed, wrong secret, or body changed after signing; checked first) · `400` `INVALID_WEBHOOK_PAYLOAD` or `UNKNOWN_EVENT_TYPE`. A rejected webhook writes no event row. |
 
 Subscription response shape:
@@ -210,6 +210,7 @@ Webhook request handling (signature and payload validation) is tested separately
 - The in-memory SQLite database and the in-process app make tests fast and isolated, but they don't exercise network, connection pooling or a production database engine.
 - There is one billing attempt per subscription. Renewals, dunning and retry schedules are left out to keep the state machine provable.
 - Creation calls the provider first and then writes the subscription, invoice and payment in one transaction. A rejected or failed request therefore leaves no partial rows, but a crash between a successful charge and the write would leave a charge with no local record. A real system would write a pending invoice first and reconcile.
+- If a trial is canceled while its trial-end charge is in flight, the state machine refuses `canceled → active` and the run fails with a 500, leaving the invoice `pending` for reconciliation. The mock provider resolves immediately, so this interleaving is not exercised by the suite.
 - Timeout handling is optimistic in the sense that it relies on the provider eventually sending a webhook. A real system would also poll or reconcile.
 - The fixture's HTTP validation is hand-written, not schema-generated, to keep dependencies small.
 

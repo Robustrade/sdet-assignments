@@ -2,9 +2,10 @@ import type { Database } from 'better-sqlite3';
 import type { Clock } from '../clock';
 import { getPlan, type Plan } from '../domain/plans';
 import { newId } from '../ids';
-import { PaymentTimeoutError, type ChargeRequest, type ChargeResult, type PaymentProvider } from '../payment/PaymentProvider';
+import { chargeOrTimeout, invoiceStatusFor } from '../payment/charge';
+import type { PaymentProvider } from '../payment/PaymentProvider';
 import { CustomerRepository } from '../repositories/CustomerRepository';
-import { InvoiceRepository, type Invoice, type InvoiceStatus } from '../repositories/InvoiceRepository';
+import { InvoiceRepository, type Invoice } from '../repositories/InvoiceRepository';
 import { PaymentRepository } from '../repositories/PaymentRepository';
 import { SubscriptionRepository, type Subscription } from '../repositories/SubscriptionRepository';
 import { ServiceError } from './errors';
@@ -26,11 +27,6 @@ export interface SubscriptionView {
   trialEndsAt: string | null;
   canceledAt: string | null;
   latestInvoice: Pick<Invoice, 'id' | 'amount' | 'currency' | 'status'> | null;
-}
-
-function invoiceStatusFor(result: ChargeResult | 'timeout'): InvoiceStatus {
-  if (result === 'timeout') return 'pending';
-  return result.status === 'succeeded' ? 'paid' : 'failed';
 }
 
 export class SubscriptionService {
@@ -72,7 +68,7 @@ export class SubscriptionService {
 
     // Charge first, then write everything in one transaction, so a failed request leaves no partial rows.
     const invoiceId = newId('inv');
-    const result = await this.chargeOrTimeout({
+    const result = await chargeOrTimeout(this.provider, {
       amount: plan.amount,
       currency: plan.currency,
       customerId: input.customerId,
@@ -104,16 +100,6 @@ export class SubscriptionService {
       });
     })();
     return this.get(sub.id)!;
-  }
-
-  /** A timeout is an expected outcome (A6). Any other provider error propagates: 500, nothing written. */
-  private async chargeOrTimeout(request: ChargeRequest): Promise<ChargeResult | 'timeout'> {
-    try {
-      return await this.provider.charge(request);
-    } catch (err) {
-      if (err instanceof PaymentTimeoutError) return 'timeout';
-      throw err;
-    }
   }
 
   /** 422 checks, all before any write or provider call. */

@@ -61,6 +61,18 @@ export class SubscriptionRepository {
     })();
   }
 
+  /** Trialing subscriptions whose trial has ended (inclusive) and that have not been billed yet. */
+  findTrialsDue(now: string): Subscription[] {
+    return this.db
+      .prepare(
+        `SELECT ${COLS} FROM subscriptions s
+         WHERE status = 'trialing' AND trial_ends_at <= ?
+           AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.subscription_id = s.id)
+         ORDER BY rowid`,
+      )
+      .all(now) as Subscription[];
+  }
+
   setLastEventAt(id: string, at: string): void {
     this.db.prepare('UPDATE subscriptions SET last_event_at = ? WHERE id = ?').run(at, id);
   }

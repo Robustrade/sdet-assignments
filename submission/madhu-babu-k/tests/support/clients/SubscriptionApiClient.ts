@@ -61,6 +61,11 @@ export class SubscriptionApiClient {
     return { status: res.status, body: res.body };
   }
 
+  async runBilling(): Promise<ApiResponse<{ attempted: number }>> {
+    const res = await request(this.app).post('/internal/billing/run');
+    return { status: res.status, body: res.body };
+  }
+
   async cancel(id: string): Promise<ApiResponse<SubscriptionDto>> {
     const res = await request(this.app).post(`/subscriptions/${encodeURIComponent(id)}/cancel`);
     return { status: res.status, body: res.body };
