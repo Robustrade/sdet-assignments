@@ -22,6 +22,14 @@ export class InvoiceRepository {
       .run(inv.id, inv.subscriptionId, inv.amount, inv.currency, inv.status, inv.createdAt);
   }
 
+  findById(id: string): Invoice | undefined {
+    return this.db.prepare(`SELECT ${COLS} FROM invoices WHERE id = ?`).get(id) as Invoice | undefined;
+  }
+
+  setStatus(id: string, status: InvoiceStatus): void {
+    this.db.prepare('UPDATE invoices SET status = ? WHERE id = ?').run(status, id);
+  }
+
   latestFor(subscriptionId: string): Invoice | undefined {
     return this.db
       .prepare(`SELECT ${COLS} FROM invoices WHERE subscription_id = ? ORDER BY rowid DESC LIMIT 1`)

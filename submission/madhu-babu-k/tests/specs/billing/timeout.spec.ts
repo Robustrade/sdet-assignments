@@ -1,4 +1,5 @@
 import { aSubscriptionRequest } from '../../support/builders/CreateSubscriptionBuilder';
+import { aWebhook } from '../../support/builders/WebhookEventBuilder';
 import { createTestContext, type TestContext } from '../../support/context';
 
 const NOW = '2026-01-01T00:00:00.000Z';
@@ -51,5 +52,24 @@ describe('provider timeout at creation (basic plan, outcome unknown – A6)', ()
     expect(await ctx.api.get(created.id)).toEqual({ status: 200, body: created });
   });
 
-  it.todo('a later payment.succeeded webhook settles the invoice to paid and the subscription to active (Step 10)');
+  it('a later payment.succeeded webhook settles the invoice to paid and the subscription to active', async () => {
+    const sub = await ctx.api.createOk(aSubscriptionRequest().build());
+    const event = aWebhook().succeeded().forInvoice(sub.latestInvoice!.id).withChargeId('ch_settled').build();
+
+    const res = await ctx.webhooks.send(event);
+
+    expect(res.body.outcome).toBe('applied');
+    expect(await ctx.api.get(sub.id)).toMatchObject({
+      status: 200,
+      body: { status: 'active', latestInvoice: { id: sub.latestInvoice!.id, status: 'paid' } },
+    });
+    expect(ctx.inspect.paymentsForSubscription(sub.id)).toEqual([
+      expect.objectContaining({ providerChargeId: 'ch_settled', status: 'succeeded', amount: 999 }),
+    ]);
+    expect(ctx.inspect.transitionsFor(sub.id).map((t) => [t.fromStatus, t.toStatus, t.eventId])).toEqual([
+      [null, 'past_due', null],
+      ['past_due', 'active', event.id],
+    ]);
+    expect(ctx.provider.calls).toHaveLength(1);
+  });
 });

@@ -1,9 +1,10 @@
 import express, { Router } from 'express';
 import { ServiceError } from '../services/errors';
+import type { WebhookService } from '../services/WebhookService';
 import { parseWebhookEvent } from '../webhooks/parseWebhookEvent';
 import { verifySignature } from '../webhooks/signature';
 
-export function webhookRoutes(secret: string): Router {
+export function webhookRoutes(service: WebhookService, secret: string): Router {
   const router = Router();
 
   // Raw body: the signature is checked over the exact bytes, never re-serialised JSON.
@@ -12,8 +13,9 @@ export function webhookRoutes(secret: string): Router {
     if (!verifySignature(rawBody, req.get('X-Signature'), secret)) {
       throw new ServiceError(401, 'INVALID_SIGNATURE', 'Missing or invalid webhook signature');
     }
-    parseWebhookEvent(rawBody);
-    res.json({ received: true, outcome: 'ignored' }); // applying events: Step 10
+    const event = parseWebhookEvent(rawBody);
+    const outcome = service.handle(event, rawBody.toString('utf8'));
+    res.json({ received: true, outcome });
   });
 
   return router;

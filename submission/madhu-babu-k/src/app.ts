@@ -6,6 +6,7 @@ import { subscriptionRoutes } from './http/subscriptionRoutes';
 import { webhookRoutes } from './http/webhookRoutes';
 import type { PaymentProvider } from './payment/PaymentProvider';
 import { SubscriptionService } from './services/SubscriptionService';
+import { WebhookService } from './services/WebhookService';
 
 /** Everything the app depends on is injected (STRATEGY.md 8, Strategy / DI seam). */
 export interface AppDeps {
@@ -18,7 +19,7 @@ export interface AppDeps {
 export function createApp(deps: AppDeps): Express {
   const app = express();
   app.use(subscriptionRoutes(new SubscriptionService(deps.db, deps.paymentProvider, deps.clock)));
-  app.use(webhookRoutes(deps.webhookSecret));
+  app.use(webhookRoutes(new WebhookService(deps.db, deps.clock), deps.webhookSecret));
   app.use(errorHandler);
   return app;
 }
