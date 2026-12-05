@@ -34,7 +34,7 @@ npm ci
 
 Run a single area: `npx vitest run tests/specs/webhooks`.
 
-Expected result: 18 test files, 221 tests, all passing in about a second. After every test, an `afterEach` hook also checks the 7 global invariants (STRATEGY.md section 9) on the database that test used.
+Expected result: 17 test files, 113 tests, all passing in about a second. After every test, an `afterEach` hook also checks the 7 global invariants (STRATEGY.md section 9) on the database that test used.
 
 ## Where things are
 

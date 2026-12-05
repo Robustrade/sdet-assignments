@@ -11,45 +11,17 @@ describe('provider timeout at creation (basic plan, outcome unknown – A6)', ()
     ctx.provider.willTimeout();
   });
 
-  it('responds 201 with a past_due subscription and a pending invoice', async () => {
+  it('responds 201 past_due; invoice stays pending, no payment row, one provider call and no retry', async () => {
     const res = await ctx.api.create(aSubscriptionRequest().forPlan('basic').build());
 
     expect(res.status).toBe(201);
-    expect(res.body).toMatchObject({
-      status: 'past_due',
-      latestInvoice: { amount: 999, currency: 'USD', status: 'pending' },
-    });
-  });
-
-  it('called the provider exactly once and does not retry (A5)', async () => {
-    const sub = await ctx.api.createOk(aSubscriptionRequest().build());
-
-    expect(ctx.provider.charge).toHaveBeenCalledTimes(1);
-    expect(ctx.provider.calls[0]).toMatchObject({ amount: 999, idempotencyKey: sub.latestInvoice!.id });
-  });
-
-  it('keeps the invoice pending and records no payment at all – neither failed nor succeeded', async () => {
-    const sub = await ctx.api.createOk(aSubscriptionRequest().build());
-
-    expect(ctx.inspect.invoicesFor(sub.id)).toEqual([
-      { id: sub.latestInvoice!.id, subscriptionId: sub.id, amount: 999, currency: 'USD', status: 'pending', createdAt: NOW },
-    ]);
-    expect(ctx.inspect.paymentsForSubscription(sub.id)).toEqual([]);
-  });
-
-  it('writes a single (new) -> past_due audit row', async () => {
-    const sub = await ctx.api.createOk(aSubscriptionRequest().build());
-
-    expect(ctx.inspect.subscription(sub.id)?.status).toBe('past_due');
-    expect(ctx.inspect.transitionsFor(sub.id)).toEqual([
+    expect(res.body).toMatchObject({ status: 'past_due', latestInvoice: { amount: 999, status: 'pending' } });
+    expect(ctx.provider.calls).toEqual([expect.objectContaining({ amount: 999, idempotencyKey: res.body.latestInvoice!.id })]);
+    expect(ctx.inspect.invoicesFor(res.body.id).map((i) => i.status)).toEqual(['pending']);
+    expect(ctx.inspect.paymentsForSubscription(res.body.id)).toEqual([]);
+    expect(ctx.inspect.transitionsFor(res.body.id)).toEqual([
       expect.objectContaining({ fromStatus: null, toStatus: 'past_due', trigger: 'create' }),
     ]);
-  });
-
-  it('GET returns the same subscription', async () => {
-    const created = await ctx.api.createOk(aSubscriptionRequest().build());
-
-    expect(await ctx.api.get(created.id)).toEqual({ status: 200, body: created });
   });
 
   it('a later payment.succeeded webhook settles the invoice to paid and the subscription to active', async () => {

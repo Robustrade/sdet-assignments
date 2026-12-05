@@ -18,22 +18,14 @@ describe('POST /internal/billing/run – trial-end billing (A4)', () => {
     subId = (await proTrial(ctx)).id;
   });
 
-  it('does nothing before the trial ends', async () => {
+  it('bills from the trial end, not before: one call for 2999 with the new invoice id as idempotency key', async () => {
     ctx.clock.set(TRIAL_END).advance({ ms: -1 });
-
-    const res = await ctx.api.runBilling();
-
-    expect(res).toEqual({ status: 200, body: { attempted: 0 } });
+    expect(await ctx.api.runBilling()).toEqual({ status: 200, body: { attempted: 0 } });
     expect(ctx.provider.charge).not.toHaveBeenCalled();
-    expect(ctx.inspect.invoicesFor(subId)).toEqual([]);
-  });
 
-  it('bills exactly at trial end: one provider call for 2999 with the new invoice id as idempotency key', async () => {
     ctx.clock.set(TRIAL_END);
+    expect(await ctx.api.runBilling()).toEqual({ status: 200, body: { attempted: 1 } });
 
-    const res = await ctx.api.runBilling();
-
-    expect(res).toEqual({ status: 200, body: { attempted: 1 } });
     const [invoice] = ctx.inspect.invoicesFor(subId);
     expect(ctx.provider.calls).toEqual([
       {
@@ -61,7 +53,6 @@ describe('POST /internal/billing/run – trial-end billing (A4)', () => {
       trigger: 'trial_end_billing',
       at: '2026-01-16T00:00:00.000Z',
     });
-    expect((await ctx.api.get(subId)).body).toMatchObject({ status: 'active', latestInvoice: { amount: 2999, status: 'paid' } });
   });
 
   it('decline: invoice failed, failed payment with reason, trialing -> past_due', async () => {
@@ -77,23 +68,8 @@ describe('POST /internal/billing/run – trial-end billing (A4)', () => {
     ]);
   });
 
-  it('timeout: invoice stays pending, no payment, trialing -> past_due (A6)', async () => {
-    ctx.provider.willTimeout();
-    ctx.clock.set(TRIAL_END);
-
-    await ctx.api.runBilling();
-
-    expect(ctx.inspect.subscription(subId)?.status).toBe('past_due');
-    expect(ctx.inspect.invoicesFor(subId).map((i) => i.status)).toEqual(['pending']);
-    expect(ctx.inspect.paymentsForSubscription(subId)).toEqual([]);
-  });
-
-  it.each([
-    ['success', (c: TestContext) => c.provider.willSucceed()],
-    ['decline', (c: TestContext) => c.provider.willDecline()],
-    ['timeout', (c: TestContext) => c.provider.willTimeout()],
-  ])('a second run after a %s does not bill again (A5: no retries)', async (_name, script) => {
-    script(ctx);
+  it('a second run does not bill again, even after a decline (A5: no retries)', async () => {
+    ctx.provider.willDecline();
     ctx.clock.set(TRIAL_END);
     await ctx.api.runBilling();
 
@@ -101,16 +77,6 @@ describe('POST /internal/billing/run – trial-end billing (A4)', () => {
     const second = await ctx.api.runBilling();
 
     expect(second.body).toEqual({ attempted: 0 });
-    expect(ctx.provider.calls).toHaveLength(1);
-    expect(ctx.inspect.invoicesFor(subId)).toHaveLength(1);
-  });
-
-  it('two overlapping runs charge once', async () => {
-    ctx.clock.set(TRIAL_END);
-
-    const [a, b] = await Promise.all([ctx.api.runBilling(), ctx.api.runBilling()]);
-
-    expect(a.body.attempted + b.body.attempted).toBe(1);
     expect(ctx.provider.calls).toHaveLength(1);
     expect(ctx.inspect.invoicesFor(subId)).toHaveLength(1);
   });

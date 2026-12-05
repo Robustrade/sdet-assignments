@@ -13,13 +13,11 @@ export interface WebhookPayload {
   };
 }
 
-const DEFAULT_GAP_MS = 60_000;
 const iso = (t: string | Date) => new Date(t).toISOString();
-const shift = (t: string | Date, ms: number) => new Date(new Date(t).getTime() + ms).toISOString();
 
 let counter = 0;
 
-/** e.g. aWebhook().failed().forInvoice(id).olderThan(t).build() */
+/** e.g. aWebhook().failed().forInvoice(id).at(t).build() */
 export class WebhookEventBuilder {
   private readonly n = ++counter;
   private payload: WebhookPayload = {
@@ -48,33 +46,13 @@ export class WebhookEventBuilder {
     return this;
   }
 
-  withId(eventId: string): this {
-    this.payload.id = eventId;
-    return this;
-  }
-
   withChargeId(chargeId: string): this {
     this.payload.data.charge_id = chargeId;
     return this;
   }
 
-  withAmount(amount: number): this {
-    this.payload.data.amount = amount;
-    return this;
-  }
-
   at(instant: string | Date): this {
     this.payload.created_at = iso(instant);
-    return this;
-  }
-
-  olderThan(instant: string | Date, byMs = DEFAULT_GAP_MS): this {
-    this.payload.created_at = shift(instant, -byMs);
-    return this;
-  }
-
-  newerThan(instant: string | Date, byMs = DEFAULT_GAP_MS): this {
-    this.payload.created_at = shift(instant, byMs);
     return this;
   }
 

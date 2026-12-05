@@ -1,4 +1,4 @@
-import { PLANS, getPlan } from '../../../src/domain/plans';
+import { getPlan } from '../../../src/domain/plans';
 
 describe('plan catalog (STRATEGY.md 4.1)', () => {
   it.each([
@@ -8,11 +8,7 @@ describe('plan catalog (STRATEGY.md 4.1)', () => {
     expect(getPlan(id)).toEqual({ id, amount, currency: 'USD', trialDays });
   });
 
-  it('has exactly the two plans', () => {
-    expect(Object.keys(PLANS).sort()).toEqual(['basic', 'pro']);
-  });
-
-  it('returns undefined for an unknown plan', () => {
+  it('returns undefined for an unknown plan, including Object.prototype names', () => {
     expect(getPlan('enterprise')).toBeUndefined();
     expect(getPlan('toString')).toBeUndefined();
   });

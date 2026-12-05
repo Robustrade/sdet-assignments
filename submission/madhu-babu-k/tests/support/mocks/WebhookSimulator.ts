@@ -34,8 +34,4 @@ export class WebhookSimulator {
   sendTampered(signed: WebhookPayload | string, delivered: WebhookPayload | string) {
     return this.api.postWebhook(toRaw(delivered), { 'X-Signature': signatureFor(toRaw(signed), this.secret) });
   }
-
-  sendWithSignatureHeader(payload: WebhookPayload | string, header: string) {
-    return this.api.postWebhook(toRaw(payload), { 'X-Signature': header });
-  }
 }

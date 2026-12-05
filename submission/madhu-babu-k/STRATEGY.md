@@ -149,7 +149,7 @@ There is no end-to-end level against a real provider, because the brief makes th
 |---|---|---|
 | State, as an explicit transition table | `src/domain/subscriptionStateMachine.ts` | Makes illegal transitions structurally unreachable. Valid and invalid transitions can be tested by iterating the table instead of being hand-listed. |
 | Strategy / dependency-injection seam | `src/payment/PaymentProvider.ts`, `createApp(deps)` | Lets tests replace the provider and script success, decline and timeout without touching the network or the service code. |
-| Builder | `tests/support/builders/*` | Scenarios state only what matters to them, e.g. `aWebhook().failed().forInvoice(id).olderThan(t).build()`, while defaults keep payloads valid. |
+| Builder | `tests/support/builders/*` | Scenarios state only what matters to them, e.g. `aWebhook().failed().forInvoice(id).at(t).build()`, while defaults keep payloads valid. |
 | Repository (the additional pattern) | `src/repositories/*` | Keeps SQL out of services and puts the transactional "transition + audit log + event" write in one place. |
 
 The tests deliberately do **not** reuse the service's repositories for assertions. They use a separate read-only `DbInspector` with its own SQL, so a bug in a service repository can't confirm itself.
@@ -163,7 +163,7 @@ tests/support/
   mocks/                MockPaymentProvider – queue of outcomes (succeed | decline | timeout), records calls
                         WebhookSimulator – signs payloads correctly, with a wrong secret, or not at all
                         FakeClock – implements Clock; moves only via advance()/set()
-  builders/             CustomerBuilder, CreateSubscriptionBuilder, WebhookEventBuilder
+  builders/             CreateSubscriptionBuilder, WebhookEventBuilder
   assertions/           DbInspector + expectSubscriptionRow / expectInvoices / expectPayments
                         ProviderAssertions – call count and arguments
                         assertInvariants(ctx) – runs in afterEach for every spec

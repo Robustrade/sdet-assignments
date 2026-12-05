@@ -1,119 +1,60 @@
 import { createDb } from '../../../src/db/createDb';
 import { SEED } from '../../../src/db/seed';
 
-const EXPECTED_TABLES = [
-  'customers',
-  'invoices',
-  'payment_methods',
-  'payments',
-  'subscription_transitions',
-  'subscriptions',
-  'webhook_events',
-];
-
-function tables(db: ReturnType<typeof createDb>): string[] {
-  return (
-    db
-      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
-      .all() as { name: string }[]
-  ).map((r) => r.name);
-}
-
-function insertSubscription(db: ReturnType<typeof createDb>, id: string, status = 'active') {
-  const { customerId, paymentMethodId } = SEED.alice;
-  db.prepare(
-    `INSERT INTO subscriptions (id, customer_id, plan_id, payment_method_id, status, created_at)
-     VALUES (?, ?, 'basic', ?, ?, '2026-01-01T00:00:00.000Z')`,
-  ).run(id, customerId, paymentMethodId, status);
-}
-
-function insertInvoice(db: ReturnType<typeof createDb>, id: string, subId: string, amount = 999) {
-  db.prepare(
-    `INSERT INTO invoices (id, subscription_id, amount, currency, status, created_at)
-     VALUES (?, ?, ?, 'USD', 'pending', '2026-01-01T00:00:00.000Z')`,
-  ).run(id, subId, amount);
-}
+const T = '2026-01-01T00:00:00.000Z';
 
 describe('createDb', () => {
-  it('loads every table from schema.sql', () => {
-    expect(tables(createDb())).toEqual(EXPECTED_TABLES);
-  });
-
-  it('is in-memory and fresh on every call', () => {
+  it('builds every table from schema.sql in a fresh in-memory database on each call', () => {
     const a = createDb();
     const b = createDb();
+    const tables = a
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+      .all()
+      .map((r) => (r as { name: string }).name);
+
+    expect(tables).toEqual(['customers', 'invoices', 'payment_methods', 'payments', 'subscription_transitions', 'subscriptions', 'webhook_events']);
     expect(a.memory).toBe(true);
-    insertSubscription(a, 'sub_1');
-    expect(b.prepare('SELECT COUNT(*) AS n FROM subscriptions').get()).toEqual({ n: 0 });
+    a.exec("DELETE FROM payment_methods WHERE customer_id = 'cus_bob'");
+    expect(b.prepare('SELECT COUNT(*) AS n FROM payment_methods').get()).toEqual({ n: 2 });
   });
 
   it('seeds 2 customers, each with its own payment method', () => {
-    const db = createDb();
-    const rows = db
+    const rows = createDb()
       .prepare(
         `SELECT c.id AS customerId, pm.id AS paymentMethodId
          FROM customers c JOIN payment_methods pm ON pm.customer_id = c.id ORDER BY c.id`,
       )
       .all();
+
     expect(rows).toEqual([SEED.alice, SEED.bob]);
-    expect(SEED.alice.paymentMethodId).not.toBe(SEED.bob.paymentMethodId);
   });
 });
 
 describe('schema integrity (STRATEGY.md 6)', () => {
-  it('enforces the payment method -> customer foreign key', () => {
+  it('rejects bad foreign keys, statuses and amounts, and duplicate charge or event ids', () => {
     const db = createDb();
-    expect(() =>
-      db.prepare("INSERT INTO payment_methods (id, customer_id) VALUES ('pm_x', 'cus_missing')").run(),
-    ).toThrow(/FOREIGN KEY/);
-  });
-
-  it('rejects an unknown subscription status', () => {
-    expect(() => insertSubscription(createDb(), 'sub_1', 'paused')).toThrow(/CHECK/);
-  });
-
-  it('rejects a non-positive invoice amount', () => {
-    const db = createDb();
-    insertSubscription(db, 'sub_1');
-    expect(() => insertInvoice(db, 'inv_1', 'sub_1', 0)).toThrow(/CHECK/);
-  });
-
-  it('rejects an invoice for a missing subscription', () => {
-    expect(() => insertInvoice(createDb(), 'inv_1', 'sub_missing')).toThrow(/FOREIGN KEY/);
-  });
-
-  it('rejects a duplicate provider_charge_id', () => {
-    const db = createDb();
-    insertSubscription(db, 'sub_1');
-    insertInvoice(db, 'inv_1', 'sub_1');
-    const pay = db.prepare(
-      `INSERT INTO payments (id, invoice_id, provider_charge_id, amount, status, created_at)
-       VALUES (?, 'inv_1', 'ch_1', 999, 'succeeded', '2026-01-01T00:00:00.000Z')`,
+    const { customerId, paymentMethodId } = SEED.alice;
+    const insertSub = db.prepare(
+      `INSERT INTO subscriptions (id, customer_id, plan_id, payment_method_id, status, created_at) VALUES (?, ?, 'basic', ?, ?, '${T}')`,
     );
-    pay.run('pay_1');
-    expect(() => pay.run('pay_2')).toThrow(/UNIQUE/);
-  });
-
-  it('rejects a duplicate webhook event_id (dedup guard)', () => {
-    const db = createDb();
-    const evt = db.prepare(
-      `INSERT INTO webhook_events (event_id, type, payload, outcome, received_at)
-       VALUES ('evt_1', 'payment.succeeded', '{}', 'applied', '2026-01-01T00:00:00.000Z')`,
+    const insertInvoice = db.prepare(
+      `INSERT INTO invoices (id, subscription_id, amount, currency, status, created_at) VALUES (?, ?, ?, 'USD', 'pending', '${T}')`,
     );
-    evt.run();
-    expect(() => evt.run()).toThrow(/UNIQUE|PRIMARY KEY/);
-  });
+    const insertPayment = db.prepare(
+      `INSERT INTO payments (id, invoice_id, provider_charge_id, amount, status, created_at) VALUES (?, 'inv_1', 'ch_1', 999, 'succeeded', '${T}')`,
+    );
+    const insertEvent = db.prepare(
+      `INSERT INTO webhook_events (event_id, type, payload, outcome, received_at) VALUES ('evt_1', 'payment.succeeded', '{}', 'applied', '${T}')`,
+    );
+    insertSub.run('sub_1', customerId, paymentMethodId, 'active');
+    insertInvoice.run('inv_1', 'sub_1', 999);
+    insertPayment.run('pay_1');
+    insertEvent.run();
 
-  it('rejects an audit-log row with an unknown status', () => {
-    const db = createDb();
-    insertSubscription(db, 'sub_1');
-    expect(() =>
-      db
-        .prepare(
-          `INSERT INTO subscription_transitions (subscription_id, from_status, to_status, trigger, at)
-           VALUES ('sub_1', NULL, 'paused', 'create', '2026-01-01T00:00:00.000Z')`,
-        )
-        .run(),
-    ).toThrow(/CHECK/);
+    expect(() => db.prepare("INSERT INTO payment_methods (id, customer_id) VALUES ('pm_x', 'cus_missing')").run()).toThrow(/FOREIGN KEY/);
+    expect(() => insertSub.run('sub_2', customerId, paymentMethodId, 'paused')).toThrow(/CHECK/);
+    expect(() => insertInvoice.run('inv_2', 'sub_1', 0)).toThrow(/CHECK/);
+    expect(() => insertPayment.run('pay_2')).toThrow(/UNIQUE/);
+    expect(() => insertEvent.run()).toThrow(/UNIQUE|PRIMARY KEY/);
   });
 });

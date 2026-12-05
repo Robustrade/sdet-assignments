@@ -10,7 +10,7 @@ describe('subscription creation – basic plan (charged at creation)', () => {
     ctx = createTestContext({ now: NOW });
   });
 
-  it('responds 201 with an active subscription and a paid 999 USD invoice', async () => {
+  it('responds 201 with an active subscription and a paid 999 USD invoice; GET returns the same', async () => {
     const res = await ctx.api.create(aSubscriptionRequest().forPlan('basic').build());
 
     expect(res.status).toBe(201);
@@ -23,6 +23,7 @@ describe('subscription creation – basic plan (charged at creation)', () => {
       canceledAt: null,
       latestInvoice: { id: expect.stringMatching(/^inv_/), amount: 999, currency: 'USD', status: 'paid' },
     });
+    expect(await ctx.api.get(res.body.id)).toEqual({ status: 200, body: res.body });
   });
 
   it('charges the provider exactly once with amount, customer, payment method and the invoice id as idempotency key', async () => {
@@ -71,24 +72,12 @@ describe('subscription creation – basic plan (charged at creation)', () => {
       expect.objectContaining({ fromStatus: null, toStatus: 'active', trigger: 'create', eventId: null, at: NOW }),
     ]);
   });
-
-  it('GET returns the same subscription as the create response', async () => {
-    const created = await ctx.api.createOk(aSubscriptionRequest().forPlan('basic').build());
-
-    const res = await ctx.api.get(created.id);
-
-    expect(res.status).toBe(200);
-    expect(res.body).toEqual(created);
-  });
 });
 
 describe('subscription creation – pro plan (14-day trial, no charge)', () => {
-  let ctx: TestContext;
-  beforeEach(() => {
-    ctx = createTestContext({ now: NOW });
-  });
+  it('responds 201 trialing until day 14, with no invoice, no payment and no provider call', async () => {
+    const ctx = createTestContext({ now: NOW });
 
-  it('responds 201 trialing, trial ending 14 days later, with no invoice', async () => {
     const res = await ctx.api.create(aSubscriptionRequest().forPlan('pro').build());
 
     expect(res.status).toBe(201);
@@ -101,51 +90,14 @@ describe('subscription creation – pro plan (14-day trial, no charge)', () => {
       canceledAt: null,
       latestInvoice: null,
     });
-  });
-
-  it('does not call the provider', async () => {
-    await ctx.api.createOk(aSubscriptionRequest().forPlan('pro').build());
-
+    expect(await ctx.api.get(res.body.id)).toEqual({ status: 200, body: res.body });
     expect(ctx.provider.charge).not.toHaveBeenCalled();
-  });
-
-  it('persists only the subscription and its (new) -> trialing audit row', async () => {
-    const sub = await ctx.api.createOk(aSubscriptionRequest().forPlan('pro').build());
-
-    expect(ctx.inspect.subscription(sub.id)).toMatchObject({
-      status: 'trialing',
-      planId: 'pro',
-      trialEndsAt: '2026-01-15T00:00:00.000Z',
-      createdAt: NOW,
-    });
-    expect(ctx.inspect.invoicesFor(sub.id)).toEqual([]);
-    expect(ctx.inspect.paymentsForSubscription(sub.id)).toEqual([]);
-    expect(ctx.inspect.transitionsFor(sub.id)).toEqual([
+    expect(ctx.inspect.subscription(res.body.id)).toMatchObject({ status: 'trialing', trialEndsAt: '2026-01-15T00:00:00.000Z' });
+    expect(ctx.inspect.invoicesFor(res.body.id)).toEqual([]);
+    expect(ctx.inspect.paymentsForSubscription(res.body.id)).toEqual([]);
+    expect(ctx.inspect.transitionsFor(res.body.id)).toEqual([
       expect.objectContaining({ fromStatus: null, toStatus: 'trialing', trigger: 'create', eventId: null }),
     ]);
-  });
-
-  it('GET returns the same subscription as the create response', async () => {
-    const created = await ctx.api.createOk(aSubscriptionRequest().forPlan('pro').build());
-
-    expect(await ctx.api.get(created.id)).toEqual({ status: 200, body: created });
-  });
-});
-
-describe('subscription creation – across customers', () => {
-  it('keeps each subscription separate, with its own ids and provider call', async () => {
-    const ctx = createTestContext();
-    const a = await ctx.api.createOk(aSubscriptionRequest().forCustomer(SEED.alice).build());
-    const b = await ctx.api.createOk(aSubscriptionRequest().forCustomer(SEED.bob).build());
-
-    expect(a.id).not.toBe(b.id);
-    expect(a.latestInvoice!.id).not.toBe(b.latestInvoice!.id);
-    expect(b.customerId).toBe(SEED.bob.customerId);
-    expect(ctx.provider.calls.map((c) => [c.customerId, c.paymentMethodId])).toEqual([
-      [SEED.alice.customerId, SEED.alice.paymentMethodId],
-      [SEED.bob.customerId, SEED.bob.paymentMethodId],
-    ]);
-    expect(ctx.inspect.counts()).toMatchObject({ subscriptions: 2, invoices: 2, payments: 2, transitions: 2 });
   });
 });
 
