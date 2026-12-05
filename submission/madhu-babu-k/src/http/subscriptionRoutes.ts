@@ -1,0 +1,23 @@
+import express, { Router } from 'express';
+import type { SubscriptionService } from '../services/SubscriptionService';
+import { errorBody } from './errors';
+
+export function subscriptionRoutes(service: SubscriptionService): Router {
+  const router = Router();
+  router.use(express.json());
+
+  router.post('/subscriptions', async (req, res) => {
+    res.status(201).json(await service.create(req.body));
+  });
+
+  router.get('/subscriptions/:id', (req, res) => {
+    const view = service.get(req.params.id);
+    if (!view) {
+      res.status(404).json(errorBody('SUBSCRIPTION_NOT_FOUND', `Subscription ${req.params.id} not found`));
+      return;
+    }
+    res.json(view);
+  });
+
+  return router;
+}

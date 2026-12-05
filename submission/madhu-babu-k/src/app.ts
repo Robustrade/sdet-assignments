@@ -1,7 +1,9 @@
 import express, { type Express } from 'express';
 import type { Database } from 'better-sqlite3';
 import type { Clock } from './clock';
+import { subscriptionRoutes } from './http/subscriptionRoutes';
 import type { PaymentProvider } from './payment/PaymentProvider';
+import { SubscriptionService } from './services/SubscriptionService';
 
 /** Everything the app depends on is injected (STRATEGY.md 8, Strategy / DI seam). */
 export interface AppDeps {
@@ -11,7 +13,8 @@ export interface AppDeps {
   webhookSecret: string;
 }
 
-export function createApp(_deps: AppDeps): Express {
+export function createApp(deps: AppDeps): Express {
   const app = express();
+  app.use(subscriptionRoutes(new SubscriptionService(deps.db, deps.paymentProvider, deps.clock)));
   return app;
 }
