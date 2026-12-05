@@ -1,0 +1,28 @@
+import type { Database } from 'better-sqlite3';
+import type { Express } from 'express';
+import { createApp } from '../../src/app';
+import { createDb } from '../../src/db/createDb';
+import { DbInspector } from './assertions/DbInspector';
+import { SubscriptionApiClient } from './clients/SubscriptionApiClient';
+import { FakeClock } from './mocks/FakeClock';
+import { MockPaymentProvider } from './mocks/MockPaymentProvider';
+
+export interface TestContext {
+  db: Database;
+  inspect: DbInspector;
+  provider: MockPaymentProvider;
+  clock: FakeClock;
+  webhookSecret: string;
+  app: Express;
+  api: SubscriptionApiClient;
+}
+
+/** A fresh seeded in-memory DB, mock provider, fake clock, app and client. Nothing is shared between calls. */
+export function createTestContext(options: { now?: string } = {}): TestContext {
+  const db = createDb();
+  const provider = new MockPaymentProvider();
+  const clock = new FakeClock(options.now);
+  const webhookSecret = 'whsec_test_secret';
+  const app = createApp({ db, paymentProvider: provider, clock, webhookSecret });
+  return { db, inspect: new DbInspector(db), provider, clock, webhookSecret, app, api: new SubscriptionApiClient(app) };
+}

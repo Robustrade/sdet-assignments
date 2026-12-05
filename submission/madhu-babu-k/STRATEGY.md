@@ -98,6 +98,17 @@ Subscription response shape:
 
 Error shape: `{ "error": { "code": "UNKNOWN_PLAN", "message": "…" } }`.
 
+Webhook payload (signed over these exact bytes, see A8):
+
+```json
+{
+  "id": "evt_…", "type": "payment.failed", "created_at": "2026-01-01T00:00:00.000Z",
+  "data": { "invoice_id": "inv_…", "charge_id": "ch_…", "amount": 999, "failure_reason": "card_declined" }
+}
+```
+
+`failure_reason` is present only on `payment.failed`. The subscription is found through `invoice_id`.
+
 ## 6. Persistence
 
 | Table | Key columns | Integrity enforced by the DB |
