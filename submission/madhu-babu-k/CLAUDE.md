@@ -9,4 +9,10 @@
 - Tests check the database with tests/support/assertions/DbInspector (its own SQL), never with the service's repositories.
 - The payment provider is only reached through the PaymentProvider interface. Tests use MockPaymentProvider.
 - Don't add new dependencies without asking me.
-- At the end of each step, reply in 3 lines max: what was added, test count, and the suggested git commit message. Do not commit.
+- Keep code simple. A reviewer should understand each file in one read.
+  - Plain functions and small classes. No generics, decorators or clever type tricks unless really needed.
+  - No extra layers or abstractions "for later". Write only what the current test needs.
+  - Short functions, clear names, early returns. No deep nesting.
+  - Comments only where the why isn't obvious.
+- Before finishing a step, re-read the new code and simplify anything that's more complex than it needs to be.
+- At the end of each step, run the tests, commit with a clear message, and reply in 3 lines max: what was added, the test count, and the commit hash.

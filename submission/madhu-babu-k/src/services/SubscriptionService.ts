@@ -2,7 +2,7 @@ import type { Database } from 'better-sqlite3';
 import type { Clock } from '../clock';
 import { getPlan, type Plan } from '../domain/plans';
 import { newId } from '../ids';
-import type { PaymentProvider } from '../payment/PaymentProvider';
+import { PaymentTimeoutError, type ChargeRequest, type ChargeResult, type PaymentProvider } from '../payment/PaymentProvider';
 import { CustomerRepository } from '../repositories/CustomerRepository';
 import { InvoiceRepository, type Invoice } from '../repositories/InvoiceRepository';
 import { PaymentRepository } from '../repositories/PaymentRepository';
@@ -66,29 +66,52 @@ export class SubscriptionService {
     // A4/A5: charge first (async), then write subscription + invoice + payment in one transaction,
     // so a failed request leaves no partial rows.
     const invoiceId = newId('inv');
-    const result = await this.provider.charge({
+    const result = await this.chargeOrTimeout({
       amount: plan.amount,
       currency: plan.currency,
       customerId: input.customerId,
       paymentMethodId: input.paymentMethodId,
       idempotencyKey: invoiceId,
     });
-    if (result.status !== 'succeeded') throw new Error('Declined charge handling is not implemented yet (Step 7)');
 
     this.db.transaction(() => {
-      this.subscriptions.insert({ ...base, trialEndsAt: null }, 'active', { trigger: 'create', at });
-      this.invoices.insert({ id: invoiceId, subscriptionId: base.id, amount: plan.amount, currency: plan.currency, status: 'paid', createdAt: at });
+      if (result === 'timeout') {
+        // A6: outcome unknown – invoice stays pending, no payment row, subscription is unpaid.
+        this.subscriptions.insert({ ...base, trialEndsAt: null }, 'past_due', { trigger: 'create', at });
+        this.invoices.insert({ id: invoiceId, subscriptionId: base.id, amount: plan.amount, currency: plan.currency, status: 'pending', createdAt: at });
+        return;
+      }
+      const succeeded = result.status === 'succeeded';
+      this.subscriptions.insert({ ...base, trialEndsAt: null }, succeeded ? 'active' : 'past_due', { trigger: 'create', at });
+      this.invoices.insert({
+        id: invoiceId,
+        subscriptionId: base.id,
+        amount: plan.amount,
+        currency: plan.currency,
+        status: succeeded ? 'paid' : 'failed',
+        createdAt: at,
+      });
       this.payments.insert({
         id: newId('pay'),
         invoiceId,
         providerChargeId: result.chargeId,
         amount: plan.amount,
-        status: 'succeeded',
-        failureReason: null,
+        status: succeeded ? 'succeeded' : 'failed',
+        failureReason: result.status === 'declined' ? result.reason : null,
         createdAt: at,
       });
     })();
     return this.get(base.id)!;
+  }
+
+  /** Only PaymentTimeoutError is an expected outcome; any other provider error propagates (500, nothing written). */
+  private async chargeOrTimeout(request: ChargeRequest): Promise<ChargeResult | 'timeout'> {
+    try {
+      return await this.provider.charge(request);
+    } catch (err) {
+      if (err instanceof PaymentTimeoutError) return 'timeout';
+      throw err;
+    }
   }
 
   /** 422 checks, all before any write or provider call. */
