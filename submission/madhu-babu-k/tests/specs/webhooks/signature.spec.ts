@@ -96,9 +96,9 @@ describe('POST /webhooks/payment-provider – request handling', () => {
   });
 
   describe('400 for a correctly signed but invalid payload', () => {
-    const valid = (): Record<string, any> => ({ ...failedEvent() });
+    const valid = (): Record<string, unknown> => ({ ...failedEvent() });
     const withData = (patch: Record<string, unknown>) => {
-      const evt = valid();
+      const evt = failedEvent();
       return { ...evt, data: { ...evt.data, ...patch } };
     };
 

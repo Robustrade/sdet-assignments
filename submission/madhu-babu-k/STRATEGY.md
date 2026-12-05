@@ -219,4 +219,4 @@ Webhook request handling (signature and payload validation) is tested separately
 
 ## 13. How to run
 
-To be filled in once implemented: `npm ci`, `npm test`, `npm run lint`, `npm run typecheck`.
+See [README.md](README.md): Node 22.x, then `npm ci`, `npm test`, `npm run lint`, `npm run typecheck`.
