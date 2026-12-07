@@ -1,0 +1,7 @@
+node_modules/
+dist/
+coverage/
+allure-results/
+allure-report/
+logs/
+*.log
