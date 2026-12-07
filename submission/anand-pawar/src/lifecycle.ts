@@ -23,6 +23,7 @@ const transitions: Record<SubscriptionStatus, Partial<Record<LifecycleTrigger, S
   active: {
     cancel: "canceled",
     recurring_charge_failed: "past_due",
+    payment_succeeded: "active",
     payment_failed: "past_due",
     payment_refunded: "active"
   },

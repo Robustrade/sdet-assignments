@@ -13,6 +13,20 @@ export interface FixtureOptions {
   retryLimit?: number;
 }
 
+interface WebhookPayload {
+  event_id: string;
+  type: WebhookEvent["type"];
+  subscription_id: string;
+  invoice_id: string;
+  amount: number;
+  currency: "USD";
+  sequence: number;
+}
+
+function isPlanName(value: unknown): value is PlanName {
+  return typeof value === "string" && Object.hasOwn(plans, value);
+}
+
 export function createFixture(options: FixtureOptions = {}) {
   const app = express();
   const provider = options.provider ?? new MockPaymentProvider();
@@ -113,13 +127,13 @@ export function createFixture(options: FixtureOptions = {}) {
     if (typeof payment_method_id !== "string" || !payment_method_id.startsWith("pm_test_")) {
       return res.status(400).json({ error: "invalid payment_method_id" });
     }
-    if (!plan || !(plan in plans)) return res.status(400).json({ error: "unknown plan" });
+    if (!isPlanName(plan)) return res.status(400).json({ error: "unknown plan" });
     const knownCustomers = new Set(["cust_001"]);
     if (typeof customer_id !== "string" || !knownCustomers.has(customer_id)) {
       return res.status(404).json({ error: "unknown customer" });
     }
 
-    const planName = plan as PlanName;
+    const planName = plan;
     const timestamp = now();
     const subscription: Subscription = {
       id: nextId("sub"),
@@ -205,9 +219,9 @@ export function createFixture(options: FixtureOptions = {}) {
     if (subscription.status === "canceled") return res.status(409).json({ error: "canceled subscription cannot change plan" });
 
     const plan = req.body?.plan;
-    if (!plan || !(plan in plans)) return res.status(400).json({ error: "unknown plan" });
+    if (!isPlanName(plan)) return res.status(400).json({ error: "unknown plan" });
 
-    subscription.plan = plan as PlanName;
+    subscription.plan = plan;
     subscription.updatedAt = now();
     return res.status(200).json(subscription);
   });
@@ -269,38 +283,58 @@ export function createFixture(options: FixtureOptions = {}) {
 
     if (signature !== expected) return res.status(401).json({ error: "invalid webhook signature" });
 
-    let payload: {
-      event_id: string;
-      type: WebhookEvent["type"];
-      subscription_id: string;
-      invoice_id: string;
-      amount: number;
-      currency: "USD";
-      sequence: number;
-    };
+    let parsedPayload: unknown;
 
     try {
-      payload = JSON.parse(rawBody.toString("utf8"));
+      parsedPayload = JSON.parse(rawBody.toString("utf8"));
     } catch {
       return res.status(400).json({ error: "malformed webhook payload" });
     }
 
-    if (!payload.event_id || !payload.type || !payload.subscription_id || !payload.invoice_id) {
+    if (typeof parsedPayload !== "object" || parsedPayload === null || Array.isArray(parsedPayload)) {
       return res.status(400).json({ error: "malformed webhook payload" });
     }
-    if (!["payment.succeeded", "payment.failed", "payment.refunded"].includes(payload.type)) {
+
+    const fields = parsedPayload as Record<string, unknown>;
+    if (
+      typeof fields.event_id !== "string" || fields.event_id.trim().length === 0 ||
+      typeof fields.type !== "string" ||
+      typeof fields.subscription_id !== "string" || fields.subscription_id.trim().length === 0 ||
+      typeof fields.invoice_id !== "string" || fields.invoice_id.trim().length === 0 ||
+      typeof fields.amount !== "number" || !Number.isSafeInteger(fields.amount) || fields.amount <= 0 ||
+      fields.currency !== "USD" ||
+      typeof fields.sequence !== "number" || !Number.isSafeInteger(fields.sequence) || fields.sequence <= 0
+    ) {
+      return res.status(400).json({ error: "malformed webhook payload" });
+    }
+    if (!["payment.succeeded", "payment.failed", "payment.refunded"].includes(fields.type)) {
       return res.status(400).json({ error: "unsupported webhook event" });
     }
 
+    const payload: WebhookPayload = {
+      event_id: fields.event_id as string,
+      type: fields.type as WebhookEvent["type"],
+      subscription_id: fields.subscription_id as string,
+      invoice_id: fields.invoice_id as string,
+      amount: fields.amount as number,
+      currency: "USD",
+      sequence: fields.sequence as number
+    };
     if (repositories.webhookEvents.has(payload.event_id)) return res.status(200).json({ received: true, duplicate: true });
 
     const subscription = repositories.findSubscription(payload.subscription_id);
     if (!subscription) return res.status(404).json({ error: "subscription not found" });
     const invoice = repositories.findInvoice(payload.invoice_id);
     if (!invoice) return res.status(404).json({ error: "invoice not found" });
+    if (invoice.subscriptionId !== subscription.id) {
+      return res.status(404).json({ error: "invoice not found for subscription" });
+    }
+    if (payload.amount !== invoice.amount || payload.currency !== invoice.currency) {
+      return res.status(400).json({ error: "webhook payment does not match invoice" });
+    }
 
-    const sequence = Number.isInteger(payload.sequence) ? payload.sequence : 0;
-    const priorEvents = [...repositories.webhookEvents.values()].filter((event) => event.invoiceId === invoice!.id);
+    const sequence = payload.sequence;
+    const priorEvents = [...repositories.webhookEvents.values()].filter((event) => event.invoiceId === invoice.id);
     const latestSequence = priorEvents.reduce((latest, event) => Math.max(latest, event.sequence), 0);
 
     repositories.webhookEvents.set(payload.event_id, {
@@ -318,6 +352,8 @@ export function createFixture(options: FixtureOptions = {}) {
     if (sequence <= latestSequence) {
       return res.status(200).json({ received: true, duplicate: false, applied: false });
     }
+
+    let applied = false;
 
     if (payload.type === "payment.refunded") {
       invoice.status = "refunded";
@@ -337,6 +373,7 @@ export function createFixture(options: FixtureOptions = {}) {
         subscription.failureCount = 0;
         subscription.updatedAt = now();
         audit(subscription, from, "webhook", payload.event_id);
+        applied = true;
       }
     } else if (payload.type === "payment.failed") {
       if (invoice.status === "succeeded") {
@@ -352,10 +389,11 @@ export function createFixture(options: FixtureOptions = {}) {
         subscription.failureCount += 1;
         subscription.updatedAt = now();
         audit(subscription, from, "webhook", payload.event_id);
+        applied = true;
       }
     }
 
-    return res.status(200).json({ received: true, duplicate: false, applied: true });
+    return res.status(200).json({ received: true, duplicate: false, applied });
   });
 
   app.get("/test/repositories", (_req: Request, res: Response) => {

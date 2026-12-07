@@ -72,7 +72,7 @@ Webhook bodies use HMAC SHA-256 over the raw JSON bytes. The test secret is `tes
 X-Provider-Signature: <lowercase hex HMAC>
 ```
 
-A webhook payload needs `event_id`, `type`, `subscription_id`, `invoice_id`, and `sequence`. Supported types are `payment.succeeded`, `payment.failed`, and `payment.refunded`.
+A webhook payload needs `event_id`, `type`, `subscription_id`, `invoice_id`, `amount`, `currency`, and `sequence`. Supported types are `payment.succeeded`, `payment.failed`, and `payment.refunded`.
 
 Invalid signatures return `401`. Malformed payloads return `400`. Unknown subscriptions or invoices return `404`. Valid duplicate and stale deliveries return `200` without repeating side effects.
 

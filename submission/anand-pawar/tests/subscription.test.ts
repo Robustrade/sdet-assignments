@@ -118,6 +118,11 @@ describe("subscription API", () => {
       plan: "enterprise",
       payment_method_id: "pm_test"
     });
+    const inheritedPlan = await request(fixture.app).post("/subscriptions").send({
+      customer_id: "cust_001",
+      plan: "toString",
+      payment_method_id: "pm_test_visa_4242"
+    });
     const missingField = await request(fixture.app).post("/subscriptions").send({
       customer_id: "cust_001",
       plan: "basic"
@@ -128,6 +133,7 @@ describe("subscription API", () => {
     });
 
     expect(unknownPlan.status).toBe(400);
+    expect(inheritedPlan.status).toBe(400);
     expect(missingField.status).toBe(400);
     expect(missingCustomer.status).toBe(400);
     expect(provider.calls).toHaveLength(0);
@@ -196,9 +202,13 @@ describe("subscription API", () => {
     const changed = await request(fixture.app)
       .post(`/subscriptions/${created.body.id}/change-plan`)
       .send({ plan: "pro" });
+    const invalidChange = await request(fixture.app)
+      .post(`/subscriptions/${created.body.id}/change-plan`)
+      .send({ plan: "constructor" });
 
     expect(changed.status).toBe(200);
     expect(changed.body.plan).toBe("pro");
+    expect(invalidChange.status).toBe(400);
     expect(fixture.repositories.findSubscription(created.body.id)?.plan).toBe("pro");
     expect(provider.calls).toHaveLength(0);
   });
@@ -400,6 +410,8 @@ describe("payment webhooks", () => {
       type: "payment.unknown",
       subscription_id: "sub_missing",
       invoice_id: "inv_missing",
+      amount: 4900,
+      currency: "USD",
       sequence: 1
     }));
     const signature = createHmac("sha256", fixture.webhookSecret).update(rawBody).digest("hex");
@@ -471,6 +483,35 @@ describe("payment webhooks", () => {
     expect(response.status).toBe(400);
   });
 
+  it("rejects signed payloads with missing sequence or invalid shape", async () => {
+    const fixture = createFixture();
+    const payloads = [
+      {
+        event_id: "evt_missing_sequence",
+        type: "payment.succeeded",
+        subscription_id: "sub_001",
+        invoice_id: "inv_001",
+        amount: 1000,
+        currency: "USD"
+      },
+      null
+    ];
+
+    for (const payload of payloads) {
+      const rawBody = Buffer.from(JSON.stringify(payload));
+      const signature = createHmac("sha256", fixture.webhookSecret).update(rawBody).digest("hex");
+      const response = await request(fixture.app)
+        .post("/webhooks/payment-provider")
+        .set("X-Provider-Signature", signature)
+        .set("Content-Type", "application/json")
+        .send(rawBody.toString("utf8"));
+
+      expect(response.status).toBe(400);
+    }
+
+    expect(fixture.repositories.webhookEvents.size).toBe(0);
+  });
+
   it("processes a success webhook once and ignores the duplicate", async () => {
     const fixture = createFixture();
     const created = await request(fixture.app).post("/subscriptions").send(
@@ -498,6 +539,107 @@ describe("payment webhooks", () => {
     expect(fixture.repositories.webhookEvents.size).toBe(1);
     expect(fixture.repositories.auditFor(created.body.id)).toHaveLength(1);
     expect(fixture.repositories.findSubscription(created.body.id)?.status).toBe("active");
+  });
+
+  it("persists recurring success for an already active subscription", async () => {
+    const fixture = createFixture();
+    const created = await request(fixture.app).post("/subscriptions").send(
+      new SubscriptionRequestBuilder().withPlan("pro").build()
+    );
+    const invoice: Invoice = {
+      id: "inv_recurring_success", subscriptionId: created.body.id, amount: 4900, currency: "USD",
+      status: "pending", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()
+    };
+    fixture.repositories.invoices.set(invoice.id, invoice);
+
+    const signed = signedWebhook(fixture, {
+      eventId: "evt_recurring_success", type: "payment.succeeded",
+      subscriptionId: created.body.id, invoiceId: invoice.id, amount: 4900, sequence: 1
+    });
+    const response = await request(fixture.app).post("/webhooks/payment-provider")
+      .set("X-Provider-Signature", signed.signature)
+      .set("Content-Type", "application/json")
+      .send(signed.rawBody.toString("utf8"));
+
+    expect(response.body.applied).toBe(true);
+    expect(fixture.repositories.findInvoice(invoice.id)?.status).toBe("succeeded");
+    expect(fixture.repositories.findSubscription(created.body.id)?.status).toBe("active");
+  });
+
+  it("rejects an invoice belonging to a different subscription", async () => {
+    const fixture = createFixture();
+    const first = await request(fixture.app).post("/subscriptions").send(
+      new SubscriptionRequestBuilder().withPlan("basic").build()
+    );
+    const second = await request(fixture.app).post("/subscriptions").send(
+      new SubscriptionRequestBuilder().withPlan("basic").build()
+    );
+    const invoice: Invoice = {
+      id: "inv_other_subscription", subscriptionId: second.body.id, amount: 1000, currency: "USD",
+      status: "pending", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()
+    };
+    fixture.repositories.invoices.set(invoice.id, invoice);
+
+    const signed = signedWebhook(fixture, {
+      eventId: "evt_cross_subscription", type: "payment.succeeded",
+      subscriptionId: first.body.id, invoiceId: invoice.id, amount: 1000, sequence: 1
+    });
+    const response = await request(fixture.app).post("/webhooks/payment-provider")
+      .set("X-Provider-Signature", signed.signature)
+      .set("Content-Type", "application/json")
+      .send(signed.rawBody.toString("utf8"));
+
+    expect(response.status).toBe(404);
+    expect(fixture.repositories.findInvoice(invoice.id)?.status).toBe("pending");
+    expect(fixture.repositories.findSubscription(first.body.id)?.status).toBe("trialing");
+    expect(fixture.repositories.webhookEvents.has("evt_cross_subscription")).toBe(false);
+  });
+
+  it("rejects webhook amounts that do not match the invoice", async () => {
+    const fixture = createFixture();
+    const created = await request(fixture.app).post("/subscriptions").send(
+      new SubscriptionRequestBuilder().withPlan("basic").build()
+    );
+    const invoice: Invoice = {
+      id: "inv_wrong_amount", subscriptionId: created.body.id, amount: 1000, currency: "USD",
+      status: "pending", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()
+    };
+    fixture.repositories.invoices.set(invoice.id, invoice);
+
+    const signed = signedWebhook(fixture, {
+      eventId: "evt_wrong_amount", type: "payment.succeeded",
+      subscriptionId: created.body.id, invoiceId: invoice.id, amount: 4900, sequence: 1
+    });
+    const response = await request(fixture.app).post("/webhooks/payment-provider")
+      .set("X-Provider-Signature", signed.signature)
+      .set("Content-Type", "application/json")
+      .send(signed.rawBody.toString("utf8"));
+
+    expect(response.status).toBe(400);
+    expect(fixture.repositories.findInvoice(invoice.id)?.status).toBe("pending");
+    expect(fixture.repositories.webhookEvents.has("evt_wrong_amount")).toBe(false);
+  });
+
+  it("rejects webhook currencies outside the supported currency", async () => {
+    const fixture = createFixture();
+    const rawBody = Buffer.from(JSON.stringify({
+      event_id: "evt_wrong_currency",
+      type: "payment.succeeded",
+      subscription_id: "sub_001",
+      invoice_id: "inv_001",
+      amount: 1000,
+      currency: "EUR",
+      sequence: 1
+    }));
+    const signature = createHmac("sha256", fixture.webhookSecret).update(rawBody).digest("hex");
+    const response = await request(fixture.app)
+      .post("/webhooks/payment-provider")
+      .set("X-Provider-Signature", signature)
+      .set("Content-Type", "application/json")
+      .send(rawBody.toString("utf8"));
+
+    expect(response.status).toBe(400);
+    expect(fixture.repositories.webhookEvents.size).toBe(0);
   });
 
   it("does not let an older success regress a failed invoice", async () => {
