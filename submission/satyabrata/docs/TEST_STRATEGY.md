@@ -1,7 +1,7 @@
 # Test Strategy & Framework Design — Subscription & Billing Service
 
-> **Status:** Approach document (written before implementation, per the documentation-first workflow).
-> Sections marked _(to confirm during build)_ may be refined as Red → Blue → Green cycles surface new facts; any change will be called out in the final PR.
+> **Status:** Written before implementation (documentation-first), then updated after the build.
+> Every change from the approach PR is listed in **§16 Changes since the approach PR**.
 
 ---
 
@@ -24,7 +24,7 @@ Prove, with automation, that a **stateful, billed workflow** stays correct when 
 |---|---|---|
 | HTTP layer (Express) | **Real** | Status codes, payload shape, raw-body signature checks only exist at the HTTP layer; Supertest drives it in-process with no network/ports. |
 | Domain logic (state machine, plan policies, billing engine, webhook processor) | **Real** | This is the behaviour under test. |
-| Persistence (SQLite via `better-sqlite3`, in-memory) | **Real** | Real SQL schema, constraints and transactions, so persistence and rollback tests are meaningful — not a JS map that can't fail. |
+| Persistence (SQLite via Node's built-in `node:sqlite`, in-memory) | **Real** | Real SQL schema, constraints and transactions, so persistence and rollback tests are meaningful — not a JS map that can't fail. |
 | Payment provider (outbound charges) | **Test double** (`FakePaymentProvider` behind a `PaymentProvider` interface) | External, non-deterministic, costs money. Tests script its outcome: success / decline / timeout / "timeout but actually charged". |
 | Payment provider (inbound webhooks) | **Simulated by the suite** (`WebhookSimulator` signs payloads with the shared HMAC secret) | Lets tests deliver duplicates, out-of-order, forged and malformed events on demand. |
 | Clock | **Test double** (`FakeClock`) | Trial expiry, renewals and retry scheduling are time-driven; tests advance time explicitly instead of sleeping. |
@@ -92,7 +92,7 @@ Only patterns that solve a concrete problem here. Each will be named in the fina
 | **Repository** | `SubscriptionRepository`, `InvoiceRepository`, `WebhookEventRepository`, `AuditRepository` (shared by fixture and assertions) | No raw SQL in tests; DB assertions read through the same typed access layer, so a schema change breaks in one place. |
 | **Factory** | `TestContextFactory.create(options)` (tests) | Builds a fully-wired, isolated world per test — fresh DB, fresh fake provider, fake clock, app, API client, simulator, assertions — removing duplicated `beforeEach` wiring and making isolation the default. |
 
-Not planned (to avoid over-claiming): Command, Observer, Unit of Work as a separate class — transactions are handled by a small `db.transaction()` wrapper.
+Not planned (to avoid over-claiming): Command, Observer, Unit of Work as a separate class — transactions are handled by a small `inTransaction()` helper (BEGIN / COMMIT / ROLLBACK).
 
 ---
 
@@ -186,7 +186,7 @@ A single `InvariantChecker.assertAll(subscriptionId)` runs **after every step** 
 | `payment.failed` after `payment.succeeded` (same invoice) | Subscription stays `active`, invoice stays `paid`; event recorded as `ignored`. |
 | `payment.succeeded` for a `canceled` subscription | Stays `canceled`; INV-2 holds. |
 | Forged / missing / wrong-secret signature; body tampered after signing | `401`; zero rows in any table; no state change. |
-| Malformed JSON / missing fields / unknown `type` | `400` (or `ignored` for unknown type — _to confirm during build_); zero side effects. |
+| Malformed JSON / missing fields / unknown `type` / non-integer amount | `400`; zero side effects (unknown `type` is treated as malformed — decided during build). |
 | Webhook for unknown subscription | `200 ignored`; recorded; nothing else written. |
 | **Bonus:** two different webhooks for the same subscription sent concurrently (`Promise.all`) | Final state is one of the legal outcomes; invariants hold; no duplicate rows. |
 
@@ -246,25 +246,28 @@ submission/satyabrata/
 │  ├─ billing/billing-engine.ts      charge / retry / settle (tx1 → call → tx2)
 │  ├─ billing/payment-provider.ts    PaymentProvider interface                      [Adapter seam]
 │  ├─ webhooks/webhook-processor.ts  signature → schema → dedupe → apply
-│  ├─ persistence/db.ts, schema.sql  better-sqlite3, migrations
-│  └─ persistence/*-repository.ts    typed repositories                             [Repository]
+│  ├─ persistence/db.ts, schema.ts   node:sqlite, schema with CHECK/UNIQUE constraints
+│  ├─ persistence/repositories.ts    all SQL lives here — typed repositories         [Repository]
+│  ├─ api/subscription-service.ts    create / get / cancel use cases
+│  ├─ shared/faults.ts               named fault-injection points (test seam)
+│  └─ composition.ts                 composition root (only place that picks implementations)
 └─ tests/
    ├─ support/
    │  ├─ test-context-factory.ts     one isolated, wired world per test             [Factory]
    │  ├─ api-client.ts               typed Supertest wrapper + response schemas
    │  ├─ fake-payment-provider.ts    scripted, recording test double
    │  ├─ webhook-simulator.ts        signs / forges / tampers / replays payloads
-   │  ├─ fake-clock.ts
-   │  ├─ builders/                   subscription, customer, webhook               [Builder]
-   │  └─ assertions/                 SubscriptionAssertions, PersistenceAssertions,
-   │                                 ProviderAssertions, InvariantChecker
+   │  ├─ fake-clock.ts, fault-injector.ts
+   │  ├─ journeys.ts                 "Given" steps that reach states via the public API only
+   │  ├─ builders/                   subscription request, customer, webhook       [Builder]
+   │  └─ assertions/                 PersistenceAssertions, ProviderAssertions, InvariantChecker
    └─ specs/
       ├─ unit/        state-machine.spec.ts, plans.spec.ts
       ├─ api/         subscriptions.api.spec.ts, webhook-endpoint.api.spec.ts
       ├─ lifecycle/   transitions.spec.ts, invalid-transitions.spec.ts
       ├─ persistence/ records.spec.ts
       ├─ provider/    provider-interaction.spec.ts
-      ├─ reliability/ idempotency.spec.ts, out-of-order.spec.ts, retries.spec.ts, partial-failures.spec.ts
+      ├─ reliability/ idempotency, out-of-order, retries, partial-failures, concurrency (bonus)
       └─ e2e/         journeys.spec.ts
 ```
 
@@ -274,7 +277,7 @@ submission/satyabrata/
 - Every valid transition is listed once in a table and driven via `it.each`, so the coverage matrix is the test file.
 - Fixture code and test code are separate trees; nothing in `src/` knows it is being tested except the injected seams.
 
-**Stack:** TypeScript (strict), Node 20+, Vitest, Supertest, Express, better-sqlite3, zod, ESLint. Scripts: `npm test`, `npm run typecheck`, `npm run lint`, `npm run coverage`.
+**Stack:** TypeScript (strict), Node 22.13+, Vitest, Supertest, Express, node:sqlite (built-in), zod, ESLint. Scripts: `npm test`, `npm run typecheck`, `npm run lint`, `npm run coverage`.
 
 ---
 
@@ -330,3 +333,43 @@ Each slice starts with a failing test, then the minimum fixture code, then refac
 - **Webhook signature** uses a single shared secret, no timestamp/replay window. A production check would add a tolerance window; noted as a gap.
 - **Time** is fully simulated; no tests for clock skew between provider and service.
 - **No contract testing against a real provider schema** (e.g. Pact); payload shapes are assumptions documented in §6.
+- **Charge captured after cancellation is not refunded automatically.** The tests assert it (`partial-failures`, `concurrency`), and the next step would be a refund/reconciliation job.
+- **A `pending` attempt (settle transaction failed) is only resolved by the webhook.** If the provider never sends one, a reconciliation job that polls the provider by idempotency key would be needed.
+- **`payment.succeeded` after `payment.failed` for the same attempt** is ignored (`no_payment_in_flight`). A real provider contradicting itself needs manual review; this is not modelled.
+
+---
+
+## 16. Changes since the approach PR
+
+Decisions made or corrected during Red → Blue → Green:
+
+| # | Change | Why |
+|---|---|---|
+| 1 | Unknown webhook `type` → **400** (was "400 or ignored"). | Schema validation rejects it before any business logic; simplest rule to reason about. |
+| 2 | Repositories in **one file** (`repositories.ts`) instead of one file each. | Keeps every SQL statement in one place; the classes are still separate. |
+| 3 | `SubscriptionRepository.transition()` is the **only** writer of `status`; `updateSchedule()` cannot touch it. | Makes the "no ad-hoc status mutation" rule checkable by reading one file. |
+| 4 | Added `FakePaymentProvider.whileNextChargeInFlight()`. | The first race test passed *without racing*: the scheduler finished before the cancel request started. The hook makes the interleaving deterministic. |
+| 5 | Added `Journeys` ("Given" helpers) to the support layer. | Arranges states only through the public API, so tests never start from a state the system cannot reach. |
+| 6 | The webhook path also checks **subscription ↔ invoice ownership and amount/currency**. | A correctly signed event for the wrong subscription must not move state (invalid-transition test #5). |
+| 7 | A provider success that lands **after cancellation** is not applied. The attempt stays `pending` as a reconciliation flag. | Found by the race test. Money was captured for a voided invoice; this is documented as a known gap (needs auto-refund) and asserted explicitly rather than hidden. |
+| 8 | Switched from `better-sqlite3` to Node's built-in **`node:sqlite`**. | `better-sqlite3` had no prebuilt binary for Node 26 and failed to compile on Windows. The built-in module needs no native build, so `npm ci` works on any OS. |
+
+### Mutation check (do the tests actually catch bugs?)
+
+Each bug below was planted in the fixture, the suite was run, and the change was reverted.
+
+| Planted bug | Tests that failed |
+|---|---|
+| Webhook `event_id` dedupe removed | 5 |
+| `canceled → active` added to the transition table | 3 |
+| Billing ignores canceled subscriptions | 1 |
+| Signature check always passes | 5 |
+| Renewal priced at plan price + $1 | 9 |
+| Webhook path ignores canceled status | 3 |
+| Off-by-one in retry budget | 5 |
+| Non-deterministic idempotency key | 4 |
+| Cancel leaves open invoices | 3 |
+| Creation fault raised after commit (non-atomic) | 1 |
+| Scheduler re-charges unsettled `pending` attempts | 2 |
+
+All 11 were caught.
