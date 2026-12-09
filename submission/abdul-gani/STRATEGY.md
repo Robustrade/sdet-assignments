@@ -1,7 +1,7 @@
 # Test Strategy: Subscription & Billing Service
 
-> Status: **approach only**. This document is written before the implementation, as the assignment requires.
-> The code follows in this PR, built test-first (Red → Blue → Green).
+> Written **before** the implementation (documentation-first, as the assignment asks) and kept in sync
+> with the code since. How to run everything: [README.md](./README.md).
 
 ## 1. Goal
 
@@ -23,7 +23,7 @@ No service is provided, so I build a **minimal fixture** and test it from the ou
 | Notifications (receipt / failure emails) | Real outbox table, no sending | A visible side effect to prove duplicates fire nothing twice |
 
 ### Billing trigger (assumption)
-A real system runs billing on a scheduler. Here `BillingService.runDue(now)` is the scheduler tick,
+A real system runs billing on a scheduler. Here `BillingService.runDue()` (reading the injected clock) is the scheduler tick,
 exposed as `POST /internal/billing/run` for end-to-end tests. It finds due work: ended trials,
 due renewals and `past_due` retries.
 
@@ -39,7 +39,7 @@ due renewals and `past_due` retries.
   (charge ok) or `past_due` (declined). The audit log shows the transition.
 - Plan rules (price, trial length, billing period) live in a **plan strategy object per plan**, not in `if (plan === 'pro')` branches.
 - Amounts are integer minor units. Single currency (USD).
-- Customers and payment methods are seeded. Valid payment method format: `pm_…`, and it must belong to the customer.
+- Customers and payment methods are seeded reference data. A payment method is valid only if it exists **and** belongs to the customer.
 - `past_due` is retried up to **3 times**, then → `canceled`.
 - `payment.refunded` records a refund and a notification but **does not change state** (not in the lifecycle).
 - **Plan changes:** listed under API level but not under core operations. Treated as **out of scope**
@@ -52,7 +52,7 @@ due renewals and `past_due` retries.
 | `POST /subscriptions` `{customer_id, plan, payment_method_id}` | `201` subscription body | `400` missing / malformed fields · `422` unknown plan, unknown customer, invalid payment method |
 | `GET /subscriptions/:id` | `200` `{id, customer_id, plan, status, price, currency, trial_ends_at, current_period_end, created_at, updated_at}` | `404` |
 | `POST /subscriptions/:id/cancel` | `200` with `status: canceled` | `404` · `409` already canceled |
-| `POST /webhooks/payment-provider` | `200 {result: applied \| duplicate \| stale \| ignored}` | `401` bad / missing signature · `400` malformed body |
+| `POST /webhooks/payment-provider` | `200 {result: applied \| duplicate \| stale \| ignored \| rejected}` | `401` bad / missing signature · `400` malformed body |
 
 Webhook body (as in the assignment): `{event_id, type, subscription_id, invoice_id, amount, currency}`,
 signed over the **raw body** in `X-Provider-Signature`.
@@ -103,7 +103,8 @@ Processing order:
    processed at the same time still apply once.
 4. **Stale / out of order**: the referenced invoice is already final (e.g. `payment.failed` after
    `payment.succeeded` for the same invoice) → `stale`, no change.
-5. **Consistency**: subscription, invoice and amount/currency must match what we billed → otherwise `ignored`.
+5. **Consistency**: subscription, invoice and amount/currency must match what we billed → otherwise `rejected`.
+   An event for a canceled subscription → `ignored`.
 6. Otherwise: update payment + invoice, apply the transition, write a notification, all **in one transaction**.
 
 `payment.failed` for the **current open renewal invoice** is a genuine recurring failure
@@ -118,7 +119,8 @@ Entities checked: `customers`, `payment_methods`, `subscriptions`, `invoices`, `
 1. No `active` subscription without at least one `succeeded` payment.
 2. `canceled` is terminal: no audit row leaves `canceled`, and no invoice is created after cancel.
 3. Duplicate webhooks never create duplicate invoices, payments, notifications or provider charges.
-4. The provider mock is called at most once per idempotency key.
+4. Provider: every call matches its payment (amount, customer, payment method, invoice, idempotency key);
+   a key is only re-used to re-send a timed-out attempt, and **no invoice is ever charged twice**.
 5. `GET /subscriptions/:id` equals the stored row.
 6. Plan price and trial rules match between creation and every invoice.
 7. No contradictory records: `active` with only failed payments, `paid` invoice without a succeeded payment, payment amount ≠ invoice amount.
@@ -143,7 +145,7 @@ A separate spec **corrupts data on purpose** to prove each invariant really fail
 | Provider mock | exactly once per attempt with exact amount, customer, payment method, idempotency key; never on rejected creation or replayed webhook; success / decline / timeout |
 | Idempotency | same `event_id` twice → one transition, one payment update, one notification |
 | End-to-end | basic: create → trial ends → paid → active → renewal fails → past_due → retry ok → active → cancel; pro: immediate charge; 3 failed retries → canceled; timeout → webhook settles it |
-| Bonus | two different webhooks for the same subscription in parallel |
+| Races (bonus) | same event 3× in parallel; `succeeded` and `failed` for one invoice in parallel; provider answer arriving after a webhook already settled the payment; crash mid-webhook then redelivery |
 
 ## 10. Design patterns (each tied to a problem)
 
@@ -158,20 +160,21 @@ A separate spec **corrupts data on purpose** to prove each invariant really fail
 ## 11. Test architecture
 
 ```
-submission/<name>/
+submission/abdul-gani/
   src/                         fixture (the service)
-    app.ts  routes/  services/  domain/  persistence/
+    domain/  payments/  persistence/  services/  http/
   test/
     framework/
-      TestEnvironment.ts       fresh DB + clock + mock, seeds data, builds the app
+      TestEnvironment.ts       fresh DB + clock + mock per test, seeds data, builds the app, runs invariants
       ApiClient.ts             typed HTTP client (Supertest inside)
-      MockPaymentProvider.ts   scripted outcomes, records calls
-      WebhookSimulator.ts      signs / mis-signs / malforms payloads and posts them
+      MockPaymentProvider.ts   scripted outcomes (succeed / decline / timeout / held), records calls
+      WebhookSimulator.ts      signs / mis-signs / tampers / malforms payloads and posts them
       DbInspector.ts           read-only repository for assertions
-      assertions/              invariants, provider expectations, subscription expectations
+      Scenarios.ts             reusable "given" steps, reached through the real API only
+      assertions/              invariants, expectNoSideEffects
       builders/                CustomerBuilder, SubscriptionRequestBuilder, WebhookEventBuilder
-    unit/                      state machine, plan strategies, signature
-    specs/                     api/, lifecycle/, webhooks/, provider/, persistence/, e2e/
+    unit/                      state machine, plan strategies
+    specs/                     api/, lifecycle/, webhooks/, provider/, e2e/, invariants/
   STRATEGY.md   README.md
 ```
 
