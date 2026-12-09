@@ -158,7 +158,7 @@ A separate spec **corrupts data on purpose** to prove each invariant really fail
 ## 11. Test architecture
 
 ```
-submission/abdul/
+submission/<name>/
   src/                         fixture (the service)
     app.ts  routes/  services/  domain/  persistence/
   test/
