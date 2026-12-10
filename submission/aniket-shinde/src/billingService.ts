@@ -110,63 +110,142 @@ export class BillingService {
 
   // ---------- Webhook ----------
 
-  async handleWebhook(rawBody: string, signature: string | undefined) {
-    if (!this.signatureValid(rawBody, signature)) throw new HttpError(401, 'invalid_signature');
+ async handleWebhook(rawBody: string, signature: string | undefined) {
+  if (!this.signatureValid(rawBody, signature)) {
+    throw new HttpError(401, 'invalid_signature');
+  }
 
-    let event: any;
-    try { event = JSON.parse(rawBody); } catch { throw new HttpError(400, 'malformed_json'); }
-    if (!event || typeof event !== 'object' ||
-        ['event_id', 'type', 'subscription_id', 'invoice_id', 'currency'].some((k) => typeof event[k] !== 'string' || !event[k]) ||
-        typeof event.amount !== 'number' || !WEBHOOK_TYPES.includes(event.type)) {
-      throw new HttpError(400, 'invalid_event');
-    }
+  let event: any;
 
-    // Event record + invoice + subscription + audit commit together or not at all, so a crash never "consumes" an event_id.
-    const result = this.store.transaction((): { status: 'duplicate' | Settlement; invoice?: Invoice } => {
+  try {
+    event = JSON.parse(rawBody);
+  } catch {
+    throw new HttpError(400, 'malformed_json');
+  }
+
+  if (
+    !event ||
+    typeof event !== 'object' ||
+    Array.isArray(event) ||
+    ['event_id', 'type', 'subscription_id', 'invoice_id', 'currency'].some(
+      (key) => typeof event[key] !== 'string' || !event[key]
+    ) ||
+    !Number.isSafeInteger(event.amount) ||
+    event.amount <= 0 ||
+    !/^[A-Z]{3}$/.test(event.currency) ||
+    !WEBHOOK_TYPES.includes(event.type)
+  ) {
+    throw new HttpError(400, 'invalid_event');
+  }
+
+  const result = this.store.transaction(
+    (): { status: 'duplicate' | Settlement; invoice?: Invoice } => {
       const sub = this.store.subscriptions.find(event.subscription_id);
-      if (!sub) throw new HttpError(404, 'unknown_subscription');
+
+      if (!sub) {
+        throw new HttpError(404, 'unknown_subscription');
+      }
 
       const seen = this.store.webhookEvents.find(event.event_id);
+
       if (seen) {
-        seen.deliveries += 1; // recorded, but strictly a no-op for state / invoices / provider
+        seen.deliveries += 1;
         return { status: 'duplicate' };
       }
-      const { outcome, invoice } = this.applyWebhook(sub, event);
-      this.store.webhookEvents.insert({
-        eventId: event.event_id, type: event.type, subscriptionId: sub.id, invoiceId: event.invoice_id,
-        outcome, deliveries: 1, receivedAt: this.deps.now().toISOString(),
-      });
-      return { status: outcome, invoice };
-    });
 
-    if (result.invoice) await this.refundIfDue(result.invoice); // provider call happens AFTER the commit
-    return { status: result.status };
+      const { outcome, invoice } = this.applyWebhook(sub, event);
+
+      this.store.webhookEvents.insert({
+        eventId: event.event_id,
+        type: event.type,
+        subscriptionId: sub.id,
+        invoiceId: event.invoice_id,
+        outcome,
+        deliveries: 1,
+        receivedAt: this.deps.now().toISOString(),
+      });
+
+      return { status: outcome, invoice };
+    }
+  );
+
+  if (result.invoice) {
+    await this.refundIfDue(result.invoice);
   }
 
-  private applyWebhook(sub: Subscription, event: any): { outcome: Settlement; invoice?: Invoice } {
-    let invoice = this.store.invoices.find(event.invoice_id);
-    if (invoice && invoice.subscriptionId !== sub.id) throw new HttpError(409, 'invoice_mismatch');
+  return { status: result.status };
+}
 
-    if (event.type === 'payment.refunded') {
-      if (!invoice || (invoice.status !== 'paid' && invoice.status !== 'refund_due')) return { outcome: 'ignored' };
-      this.touch(invoice, 'refunded');
-      this.note(sub.id, 'REFUNDED', invoice.id);
-      return { outcome: 'applied' };
-    }
+ private applyWebhook(
+  sub: Subscription,
+  event: any
+): { outcome: Settlement; invoice?: Invoice } {
 
-    if (sub.status === 'canceled') {
-      // Only an invoice WE started (still pending) can be resolved; unknown invoices never create records here.
-      if (invoice?.status === 'pending') return { outcome: this.settle(sub, invoice, event.type === 'payment.succeeded' ? 'succeeded' : 'failed'), invoice };
+  const invoice = this.store.invoices.find(event.invoice_id);
+
+  // Webhook must refer to an existing invoice
+  if (!invoice) {
+    throw new HttpError(404, 'unknown_invoice');
+  }
+
+  // Validate invoice ownership
+  if (invoice.subscriptionId !== sub.id) {
+    throw new HttpError(409, 'invoice_mismatch');
+  }
+
+  // Validate amount and currency against our invoice
+  if (
+    invoice.amount !== event.amount ||
+    invoice.currency !== event.currency
+  ) {
+    throw new HttpError(409, 'invoice_amount_currency_mismatch');
+  }
+
+  // Handle refund webhook
+  if (event.type === 'payment.refunded') {
+    if (
+      invoice.status !== 'paid' &&
+      invoice.status !== 'refund_due'
+    ) {
       return { outcome: 'ignored' };
     }
-    if (!invoice) {
-      const ts = this.deps.now().toISOString();
-      invoice = { id: event.invoice_id, subscriptionId: sub.id, amount: event.amount, currency: event.currency, status: 'pending', createdAt: ts, updatedAt: ts };
-      this.store.invoices.insert(invoice);
-    }
-    return { outcome: this.settle(sub, invoice, event.type === 'payment.succeeded' ? 'succeeded' : 'failed'), invoice };
+
+    this.touch(invoice, 'refunded');
+    this.note(sub.id, 'REFUNDED', invoice.id);
+
+    return { outcome: 'applied' };
   }
 
+  // Handle payment events for canceled subscriptions
+  if (sub.status === 'canceled') {
+    if (invoice.status === 'pending') {
+      return {
+        outcome: this.settle(
+          sub,
+          invoice,
+          event.type === 'payment.succeeded'
+            ? 'succeeded'
+            : 'failed'
+        ),
+        invoice,
+      };
+    }
+
+    return { outcome: 'ignored' };
+  }
+
+  // Handle normal payment events
+  return {
+    outcome: this.settle(
+      sub,
+      invoice,
+      event.type === 'payment.succeeded'
+        ? 'succeeded'
+        : 'failed'
+    ),
+    invoice,
+  };
+}
   // ---------- Billing internals ----------
 
   /** Creates the invoice BEFORE calling the provider, so concurrent attempts see it as in-flight. */
